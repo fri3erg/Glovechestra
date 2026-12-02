@@ -36,7 +36,13 @@ RECORD_LABELS = TRAINED_GESTURES + ("none",)
 CALIBRATE_STEPS = ("open", "fist", "pads", "still")  # still = hand at rest, for imu offsets
 TELEMETRY_PROTOCOLS = ("http", "coap")
 SAMPLING_RATES_HZ = (25, 50, 100)
-FRAME_LEN = 16  # 6 hand imu + 6 forearm imu + 4 flex values
+# frame layout, in g, °/s and raw adc counts; also the imu_raw field names in influx
+FRAME_FIELDS = (
+    "hand_ax", "hand_ay", "hand_az", "hand_gx", "hand_gy", "hand_gz",
+    "arm_ax", "arm_ay", "arm_az", "arm_gx", "arm_gy", "arm_gz",
+    "flex1", "flex2", "flex3", "flex4",
+)
+FRAME_LEN = len(FRAME_FIELDS)  # 6 hand imu + 6 forearm imu + 4 flex values
 ADC_MAX = 4095  # esp32 adc is 12 bit
 
 LAST_WILL = {"online": False}

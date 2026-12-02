@@ -6,11 +6,7 @@ times are set by the proxy on arrival, because the device only knows ms since bo
 
 from influxdb_client import Point, WritePrecision
 
-FRAME_FIELDS = (
-    "hand_ax", "hand_ay", "hand_az", "hand_gx", "hand_gy", "hand_gz",
-    "arm_ax", "arm_ay", "arm_az", "arm_gx", "arm_gy", "arm_gz",
-    "flex1", "flex2", "flex3", "flex4",
-)
+from backend.common.contract import FRAME_FIELDS
 
 
 def _point(measurement: str, device: str, now_ns: int) -> Point:
