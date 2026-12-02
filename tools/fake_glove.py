@@ -2,17 +2,22 @@
 
 run from the repo root:  python -m tools.fake_glove --host localhost --device glove01
 
-FakeGlove decides what to send and is tested without a broker; main() only moves bytes over mqtt.
+FakeGlove decides what to send and is tested without a broker; main() only moves bytes over
+mqtt, http and coap.
 """
 
 import argparse
+import asyncio
 import copy
 import os
 import random
 import threading
 import time
+import urllib.error
+import urllib.request
 from typing import Callable, NamedTuple
 
+import aiocoap
 import paho.mqtt.client as mqtt
 
 from backend.common import contract as c
@@ -38,6 +43,8 @@ class FakeGlove:
         self.seq = 0
         self.sent_at: dict[int, int] = {}  # seq -> send time, matched against acks
         self.rtts_ms: list[int] = []
+        self.recording: str | None = None  # label being recorded in collect mode
+        self.sessions = 0
 
     def _msg(self, kind: str, payload: dict) -> Message:
         spec = c.MQTT_KINDS[kind]
@@ -85,12 +92,101 @@ class FakeGlove:
         if kind == "cmd" and payload["cmd"] == "mode":
             self.config["mode"] = payload["value"]
             return [self._status(), self._state()]
+        if kind == "cmd" and payload["cmd"] == "record":
+            if payload["on"]:
+                self.sessions += 1  # each recording is its own session in influx
+            self.recording = payload["label"] if payload["on"] else None
+            return []
         if kind == "ack":
             sent = self.sent_at.pop(payload["seq"], None)
             if sent is not None:  # qos 1 can deliver an ack twice; only the first counts
                 self.rtts_ms.append(self.clock_ms() - sent)
             return []
-        return []  # calibrate and record only matter on the real device
+        return []  # calibrate only matters on the real device
+
+    # --- telemetry (sent over http or coap, per config["telemetry_protocol"]) ---
+
+    def metrics_payload(self) -> dict:
+        return {
+            "device": self.device_id,
+            "inference_us": self.rng.randint(600, 1200),
+            "jitter_us": self.rng.randint(5, 120),
+            "heap": self.rng.randint(110_000, 130_000),
+            "rssi": self.rng.randint(-75, -45),
+            "battery_v": round(4.2 - self.clock_ms() / 3_600_000 * 0.3, 3),  # slow drain
+        }
+
+    def samples_payload(self, n_frames: int) -> dict | None:
+        """a window of random frames, only while recording in collect mode."""
+        if self.recording is None or self.config["mode"] != "collect":
+            return None
+        frames = [
+            [round(self.rng.gauss(0, 1), 3) for _ in range(6)]       # hand imu
+            + [round(self.rng.gauss(0, 0.3), 3) for _ in range(6)]   # forearm imu
+            + [self.rng.randint(1000, 3000) for _ in range(4)]       # flex adc
+            for _ in range(n_frames)
+        ]
+        return {"device": self.device_id, "label": self.recording, "session": f"s{self.sessions}",
+                "rate_hz": self.config["sampling_rate_hz"], "frames": frames}
+
+
+class TelemetrySender:
+    """posts /metrics and /samples to the proxy, over the protocol the config currently says."""
+
+    def __init__(self, glove: FakeGlove, host: str, http_port: int, coap_port: int):
+        self.glove = glove
+        # on windows "localhost" tries ipv6 ::1 first, while the proxy listens on ipv4: slow or failing
+        self.host = "127.0.0.1" if host == "localhost" else host
+        self.http_port = http_port
+        self.coap_port = coap_port
+
+    def run(self, stop: threading.Event) -> None:
+        asyncio.run(self._loop(stop))  # own event loop, in its own thread
+
+    async def _loop(self, stop: threading.Event) -> None:
+        self.coap = await aiocoap.Context.create_client_context()
+        last_metrics = float("-inf")
+        try:
+            while not stop.is_set():
+                await asyncio.sleep(1.0)
+                # one second of frames per post, like a 1 s window on the device
+                samples = self.glove.samples_payload(self.glove.config["sampling_rate_hz"])
+                if samples:
+                    await self._send("samples", samples)
+                if time.monotonic() - last_metrics >= self.glove.config["telemetry_period_s"]:
+                    last_metrics = time.monotonic()
+                    await self._send("metrics", self.glove.metrics_payload())
+        finally:
+            await self.coap.shutdown()
+
+    async def _send(self, kind: str, payload: dict) -> None:
+        body = c.encode(kind, payload)
+        protocol = self.glove.config["telemetry_protocol"]
+        t0 = time.perf_counter()
+        try:
+            if protocol == "coap":
+                # payloads over ~1 kB go out as several blocks (coap block-wise transfer)
+                # coap retransmits on its own for up to ~90 s; the device gives up much sooner
+                response = await asyncio.wait_for(self.coap.request(aiocoap.Message(
+                    code=aiocoap.POST, uri=f"coap://{self.host}:{self.coap_port}/{kind}",
+                    payload=body)).response, timeout=5)
+                result = "ok" if response.code.is_successful() else f"{response.code} {response.payload.decode()}"
+            else:
+                result = await asyncio.to_thread(self._http_post, kind, body)
+        except TimeoutError:
+            result = "failed: no answer in 5 s"
+        except Exception as e:  # proxy down: report and keep going, like the device would
+            result = f"failed: {e}"
+        print(f"=> {protocol} /{kind} {len(body)} B {result} ({(time.perf_counter() - t0) * 1000:.0f} ms)")
+
+    def _http_post(self, kind: str, body: bytes) -> str:
+        req = urllib.request.Request(f"http://{self.host}:{self.http_port}/{kind}", data=body,
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=5):
+                return "ok"
+        except urllib.error.HTTPError as e:
+            return f"{e.code} {e.read().decode(errors='replace')}"
 
 
 def main() -> None:
@@ -101,7 +197,12 @@ def main() -> None:
     p.add_argument("--interval", type=float, default=1.0, help="seconds between gestures")
     p.add_argument("--per-arm", type=int, default=5, help="gestures before disarming")
     p.add_argument("--count", type=int, default=0, help="stop after this many gestures (0 = forever)")
+    p.add_argument("--duration", type=float, default=0, help="stop after this many seconds (0 = forever)")
     p.add_argument("--seed", type=int, default=None)
+    p.add_argument("--proxy-host", default=os.getenv("PROXY_HOST"), help="defaults to --host")
+    p.add_argument("--http-port", type=int, default=int(os.getenv("PROXY_HTTP_PORT", "8080")))
+    p.add_argument("--coap-port", type=int, default=int(os.getenv("PROXY_COAP_PORT", "5683")))
+    p.add_argument("--no-telemetry", action="store_true", help="mqtt only, no proxy needed")
     args = p.parse_args()
 
     connected = threading.Event()
@@ -145,23 +246,33 @@ def main() -> None:
     if not connected.wait(timeout=10):
         raise SystemExit(f"no connection to {args.host}:{args.port}")
 
+    stop = threading.Event()
+    if not args.no_telemetry:
+        sender = TelemetrySender(glove, args.proxy_host or args.host, args.http_port, args.coap_port)
+        threading.Thread(target=sender.run, args=(stop,), daemon=True).start()
+
+    def done() -> bool:
+        return ((args.count and sent >= args.count)
+                or (args.duration and time.monotonic() - start >= args.duration))
+
     sent = 0
     try:
-        while args.count == 0 or sent < args.count:
+        while not done():
             publish(glove.set_armed(True))
             for _ in range(args.per_arm):
                 time.sleep(args.interval)
-                msg = glove.next_gesture()
+                msg = glove.next_gesture()  # None while collecting: then only telemetry flows
                 if msg:
                     publish(msg)
                     sent += 1
-                if args.count and sent >= args.count:
+                if done():
                     break
             publish(glove.set_armed(False))
             time.sleep(args.interval)
     except KeyboardInterrupt:
         pass
     finally:
+        stop.set()
         # a clean disconnect does not trigger the last will, so say offline ourselves
         status = c.MQTT_KINDS["status"]
         client.publish(c.topic(args.device, "status"), c.encode("status", c.LAST_WILL),
