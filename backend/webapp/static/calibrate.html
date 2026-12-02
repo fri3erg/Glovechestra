@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Calibrate · Glovechestra</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <strong>Glovechestra</strong>
+  <nav><a href="/">Gloves</a><a href="/calibrate" class="here">Calibrate</a><a href="/record">Record</a></nav>
+  <div class="glove"><select id="device"></select><span id="device-state" class="pill">–</span></div>
+</header>
+<main>
+  <h1>Calibrate</h1>
+  <p class="lead">Each step asks the glove to measure about a second of readings. It keeps the result
+    (in its flash) and reports back here. Redo a step any time; do it again when someone else wears the glove.</p>
+  <div class="grid" id="steps"></div>
+  <div class="card">
+    <strong>Flex range now on the glove</strong>
+    <table><tbody>
+      <tr><th>open (flex_min)</th><td class="mono" id="flex-min">–</td></tr>
+      <tr><th>fist (flex_max)</th><td class="mono" id="flex-max">–</td></tr>
+    </tbody></table>
+  </div>
+</main>
+<script type="module">
+  import { api, info, devices, onEvent, currentDevice, waitFor } from "/static/common.js";
+
+  const TITLES = { open: "Open hand", fist: "Fist", still: "Still", pads: "Pads" };
+  const UNITS = { open: "ADC counts", fist: "ADC counts", still: "gyro offset °/s (hand xyz, forearm xyz)",
+                  pads: "touched (index, middle, slider 1–3)" };
+  // the glove needs ~1 s per step; pads waits up to 10 s for every pad to be touched
+  const TIMEOUT_MS = { open: 5000, fist: 5000, still: 5000, pads: 15000 };
+
+  const steps = document.getElementById("steps");
+  for (const step of info.steps) {
+    const card = document.createElement("div");
+    card.className = "card";
+    card.innerHTML = `<strong>${TITLES[step]}</strong><p class="muted"></p>
+      <button>Measure</button><p class="result mono"></p><p class="muted small">${UNITS[step]}</p>`;
+    card.querySelector("p").textContent = info.instructions[step];
+    const button = card.querySelector("button");
+    const result = card.querySelector(".result");
+    button.onclick = async () => {
+      const device = currentDevice();
+      button.disabled = true;
+      result.className = "result mono muted";
+      result.textContent = "measuring…";
+      try {
+        // listen before sending, so a quick answer isn't missed
+        const answer = waitFor(e => e.type === "calibration" && e.device === device && e.step === step,
+                               TIMEOUT_MS[step]);
+        await api(`/api/devices/${encodeURIComponent(device)}/calibrate`, { step });
+        const r = await answer;
+        result.className = "result mono " + (r.ok ? "ok" : "bad");
+        result.textContent = (r.ok ? "✓ " : "✗ try again: ") + r.values.join(", ");
+      } catch (e) {
+        result.className = "result bad";
+        result.textContent = e.message;
+      } finally {
+        button.disabled = false;
+      }
+    };
+    steps.append(card);
+  }
+
+  function renderFlex() {
+    const cfg = devices[currentDevice()]?.config;
+    document.getElementById("flex-min").textContent = cfg ? cfg.flex_min.join(", ") : "–";
+    document.getElementById("flex-max").textContent = cfg ? cfg.flex_max.join(", ") : "–";
+  }
+  renderFlex();
+  onEvent(e => { if (e.type === "config" || e.type === "picked") renderFlex(); });
+</script>
+</body>
+</html>

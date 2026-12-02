@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Record · Glovechestra</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <strong>Glovechestra</strong>
+  <nav><a href="/">Gloves</a><a href="/calibrate">Calibrate</a><a href="/record" class="here">Record</a></nav>
+  <div class="glove"><select id="device"></select><span id="device-state" class="pill">–</span></div>
+</header>
+<main>
+  <h1>Record training data</h1>
+  <p class="lead">Each recording is one repetition: a countdown, a beep, then do the gesture once.
+    The order is shuffled. Calibrate first if someone new is wearing the glove.</p>
+
+  <div class="card" id="setup">
+    <label>person <input id="person" placeholder="elia" pattern="[a-z0-9_-]{1,32}" size="12"></label>
+    <label>repetitions per gesture <input id="reps" type="number" min="0" max="50" value="10" size="4"></label>
+    <label>"none" recordings <input id="none-reps" type="number" min="0" max="20" value="3" size="4"></label>
+    <button id="start">Start</button>
+    <p class="error" id="error"></p>
+  </div>
+
+  <div class="card stage">
+    <div class="muted" id="progress">not started</div>
+    <div class="label" id="label">–</div>
+    <div class="hint" id="hint"></div>
+    <div class="count" id="count"></div>
+    <div class="bar"><div id="bar"></div></div>
+    <p>
+      <button class="ghost" id="pause" disabled>Pause</button>
+      <button class="ghost" id="stop" disabled>Stop</button>
+    </p>
+  </div>
+
+  <div class="card">
+    <strong>Recorded this session</strong>
+    <table><thead><tr><th>#</th><th>label</th><th>session</th></tr></thead><tbody id="log"></tbody></table>
+  </div>
+</main>
+<script type="module">
+  import { api, info, devices, currentDevice, waitFor, sleep, beep } from "/static/common.js";
+
+  const $ = (id) => document.getElementById(id);
+  let paused = false, stopped = false;
+
+  $("person").value = localStorage.getItem("person") || "";
+  $("pause").onclick = () => { paused = !paused; $("pause").textContent = paused ? "Resume" : "Pause"; };
+  $("stop").onclick = () => { stopped = true; paused = false; };
+
+  async function ensureCollect(device) {
+    if (devices[device]?.mode === "collect") return;
+    const switched = waitFor(e => e.type === "status" && e.device === device && e.mode === "collect", 5000);
+    await api(`/api/devices/${encodeURIComponent(device)}/mode`, { value: "collect" });
+    await switched;
+  }
+
+  function animateBar(ms) {
+    const bar = $("bar");
+    bar.style.transition = "none";
+    bar.style.width = "0";
+    bar.getBoundingClientRect();  // apply the reset before animating again
+    bar.style.transition = `width ${ms}ms linear`;
+    bar.style.width = "100%";
+  }
+
+  async function run() {
+    const device = currentDevice();
+    const person = $("person").value.trim();
+    $("error").textContent = "";
+    if (!/^[a-z0-9_-]{1,32}$/.test(person)) {
+      $("error").textContent = "person: 1–32 characters of a-z, 0-9, _ or -";
+      return;
+    }
+    localStorage.setItem("person", person);
+    stopped = paused = false;
+    $("start").disabled = true;
+    $("pause").disabled = $("stop").disabled = false;
+    try {
+      await ensureCollect(device);
+      const { plan } = await api("/api/plan", { reps: +$("reps").value, none_reps: +$("none-reps").value });
+      for (const [i, label] of plan.entries()) {
+        while (paused) { $("count").textContent = "paused"; await sleep(200); }
+        if (stopped) break;
+        $("progress").textContent = `${i + 1} / ${plan.length}`;
+        $("label").textContent = label.replace("_", " ");
+        $("hint").textContent = info.instructions[label];
+        for (let s = info.countdown_s; s > 0; s--) {
+          $("count").textContent = s;
+          beep(440, 60);
+          await sleep(1000);
+        }
+        $("count").textContent = label === "none" ? "go about your business" : "go!";
+        beep(880, 150);
+        animateBar(info.seconds[label] * 1000);
+        // the server starts the recording, waits, and stops it
+        const { session } = await api(`/api/devices/${encodeURIComponent(device)}/record`, { label, person });
+        const row = $("log").insertRow(0);
+        row.insertCell().textContent = i + 1;
+        row.insertCell().textContent = label;
+        row.insertCell().textContent = session;
+        $("count").textContent = "";
+        await sleep(700);  // a breath between repetitions
+      }
+      $("label").textContent = stopped ? "stopped" : "done";
+      $("hint").textContent = "Switch the glove back to infer on the Gloves page when you're finished.";
+    } catch (e) {
+      $("error").textContent = e.message;
+      $("label").textContent = "stopped";
+    } finally {
+      $("count").textContent = "";
+      $("start").disabled = false;
+      $("pause").disabled = $("stop").disabled = true;
+      $("pause").textContent = "Pause";
+    }
+  }
+  $("start").onclick = run;
+</script>
+</body>
+</html>

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Glovechestra</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <strong>Glovechestra</strong>
+  <nav><a href="/" class="here">Gloves</a><a href="/calibrate">Calibrate</a><a href="/record">Record</a></nav>
+  <div class="glove"><select id="device"></select><span id="device-state" class="pill">–</span></div>
+</header>
+<main>
+  <h1>Gloves</h1>
+  <p class="lead">Every glove that has said hello over MQTT. Updates live.</p>
+  <div class="card">
+    <table>
+      <thead><tr><th>glove</th><th>state</th><th>firmware</th><th>flex open → fist</th><th>mode</th></tr></thead>
+      <tbody id="gloves"></tbody>
+    </table>
+    <p class="error" id="error"></p>
+  </div>
+</main>
+<script type="module">
+  import { api, devices, onEvent } from "/static/common.js";
+
+  const body = document.getElementById("gloves");
+  const error = document.getElementById("error");
+
+  function render() {
+    body.replaceChildren(...Object.entries(devices).sort().map(([id, d]) => {
+      const tr = document.createElement("tr");
+      const flex = d.config ? `${d.config.flex_min.join(", ")} → ${d.config.flex_max.join(", ")}` : "–";
+      const state = !d.online ? "offline" : d.recording ? "recording" : "online";
+      tr.innerHTML = `<td class="mono"></td><td><span class="pill ${d.online ? "ok" : "bad"}">${state}</span></td>
+        <td class="mono"></td><td class="mono">${flex}</td><td></td>`;
+      // id and firmware come from the glove's messages: text only, never html
+      tr.cells[0].textContent = id;
+      tr.cells[2].textContent = d.fw ?? "–";
+      for (const m of ["infer", "collect"]) {
+        const b = document.createElement("button");
+        b.textContent = m;
+        b.className = d.mode === m ? "" : "ghost";
+        b.disabled = !d.online || d.mode === m;
+        b.onclick = () => api(`/api/devices/${encodeURIComponent(id)}/mode`, { value: m })
+          .catch(e => error.textContent = e.message);
+        tr.cells[4].append(b, " ");
+      }
+      return tr;
+    }));
+    if (!body.children.length) body.innerHTML = `<tr><td colspan="5" class="muted">No glove yet: start one, or run
+      <code>python -m tools.fake_glove</code>.</td></tr>`;
+  }
+
+  render();
+  onEvent(e => { if (e.type === "status" || e.type === "config" || e.type === "recording") {
+    if (e.type === "recording" && devices[e.device]) devices[e.device].recording = e.on;
+    render();
+  } });
+</script>
+</body>
+</html>

@@ -71,6 +71,8 @@ python -m tools.fake_glove --host localhost --device glove01 --interval 1 --per-
 `--count N` stops after N gestures, `--duration S` after S seconds; `--seed` makes the gesture
 sequence repeatable. It also posts `/metrics` (and `/samples` while recording in `collect` mode) to the
 proxy over HTTP or CoAP, following `telemetry_protocol` in its config; `--no-telemetry` turns that off.
+Recorded frames have the shapes of `analysis/synthetic.py`, so a session recorded with the fake glove
+can be trained on, and calibrate steps get made-up results.
 
 ### Data proxy
 
@@ -97,6 +99,24 @@ python -m backend.agent             # presses for real
 Use `--dry-run` with the fake glove: its random gestures would otherwise Alt+Tab your desktop. The
 mapping is in `backend/agent/mapping.json` (created from `mapping.default.json` on first start) and is
 reloaded when the file changes. Only commands listed in `backend/agent/shortcuts.py` are allowed.
+
+### Web app
+
+Calibrate and Record pages (Train, Map and Live come in step 15). Needs the broker; recording also
+needs the proxy and InfluxDB, which store what the glove posts.
+
+```bash
+python -m backend.webapp      # then open http://127.0.0.1:8000
+```
+
+- **Calibrate**: one button per step (open hand, fist, still, pads). The glove measures and reports
+  back; open and fist set the flex range.
+- **Record**: enter who is wearing the glove and how many repetitions. The page switches the glove to
+  `collect` and runs a shuffled plan, with a 3 s countdown and a beep before each recording. The server
+  times each recording (1.5 s, or 20 s for `none`), so closing the tab can't leave the glove recording.
+
+It listens on 127.0.0.1 only (`WEBAPP_HOST`/`WEBAPP_PORT` in `.env`), because the pages can put the
+glove in collect mode.
 
 ### Training the gesture classifiers
 
