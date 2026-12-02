@@ -44,3 +44,6 @@ CLAUDE.md
 
 # tests stay local
 tests/
+
+# live agent mapping, edited by the web app; the default is committed
+backend/agent/mapping.json

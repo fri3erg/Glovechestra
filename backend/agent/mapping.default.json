@@ -1,0 +1,37 @@
+{
+  "navigate": {
+    "swipe_right": "next_window",
+    "swipe_left": "prev_window",
+    "swipe_up": "page_up",
+    "swipe_down": "page_down",
+    "rotate_cw": "focus_next",
+    "rotate_ccw": "focus_prev",
+    "flick_up": "enter",
+    "flick_down": "back",
+    "tap_index": "enter",
+    "double_tap_index": "task_view",
+    "tap_middle": "escape",
+    "slide_forward": "down",
+    "slide_back": "up"
+  },
+  "media": {
+    "swipe_right": "next_track",
+    "swipe_left": "prev_track",
+    "rotate_cw": "volume_up",
+    "rotate_ccw": "volume_down",
+    "tap_index": "play_pause",
+    "tap_middle": "mute",
+    "slide_forward": "volume_down",
+    "slide_back": "volume_up"
+  },
+  "present": {
+    "swipe_right": "right",
+    "swipe_left": "left",
+    "flick_up": "start_slideshow",
+    "flick_down": "escape",
+    "tap_index": "right",
+    "tap_middle": "left",
+    "slide_forward": "right",
+    "slide_back": "left"
+  }
+}
