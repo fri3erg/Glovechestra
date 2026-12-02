@@ -98,6 +98,20 @@ Use `--dry-run` with the fake glove: its random gestures would otherwise Alt+Tab
 mapping is in `backend/agent/mapping.json` (created from `mapping.default.json` on first start) and is
 reloaded when the file changes. Only commands listed in `backend/agent/shortcuts.py` are allowed.
 
+### Training the gesture classifiers
+
+Cuts recordings into motion-triggered windows, extracts features, and evaluates a decision tree and a
+random forest with leave-one-person-out validation. Writes tables, confusion matrices and the final
+models to `analysis/out/` (git-ignored).
+
+```bash
+python -m analysis.train --source synthetic   # made-up data: checks the pipeline, numbers mean nothing
+python -m analysis.train --source influx      # real recordings from InfluxDB (settings from .env)
+```
+
+The window settings default to the device's (`--window-ms`, `--pre-trigger-ms`, `--trigger-dps`,
+`--cooldown-ms`), so the accuracy vs latency trade-off can be explored without reflashing.
+
 ### Backend stack
 
 Step 02.
