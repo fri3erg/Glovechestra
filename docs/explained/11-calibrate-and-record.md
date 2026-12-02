@@ -69,6 +69,10 @@ with `flex_min` updated.
 - **MQTT stays on the server.** The browser never connects to the broker, so the broker needs no
   WebSocket listener and the browser holds no MQTT credentials.
 - **127.0.0.1 only**, because the pages can switch the glove's mode and start recordings.
+- **Host and Origin checks.** Listening on 127.0.0.1 isn't enough on its own. With DNS rebinding, a
+  malicious site points its own name at 127.0.0.1 and then calls the API from your browser. The browser
+  still sends the site's name as `Host`, so every request must name `localhost` or `127.0.0.1`. A POST
+  whose `Origin` is another site is refused with 403 (cross-site request forgery).
 
 ## Checked end to end
 

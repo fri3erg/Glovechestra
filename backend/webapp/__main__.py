@@ -45,7 +45,8 @@ def main() -> None:
     web_host, web_port = os.getenv("WEBAPP_HOST", "127.0.0.1"), int(os.getenv("WEBAPP_PORT", "8000"))
     log.info("web app on http://%s:%s", "localhost" if web_host == "127.0.0.1" else web_host, web_port)
     try:
-        uvicorn.run(make_app(hub), host=web_host, port=web_port, log_level="warning")
+        extra = [] if web_host in ("127.0.0.1", "localhost", "0.0.0.0") else [web_host]
+        uvicorn.run(make_app(hub, hosts=extra), host=web_host, port=web_port, log_level="warning")
     finally:
         client.loop_stop()
         client.disconnect()

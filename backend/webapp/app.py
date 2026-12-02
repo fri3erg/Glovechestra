@@ -6,10 +6,12 @@ import json
 import random
 from pathlib import Path
 from typing import Awaitable, Callable
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel, Field
 
 from backend.common import contract as c
@@ -17,6 +19,7 @@ from backend.webapp.hub import Hub, RecordingBusy
 from backend.webapp.plan import COUNTDOWN_S, INSTRUCTIONS, record_plan, seconds_for
 
 STATIC = Path(__file__).parent / "static"
+LOCAL_HOSTS = ["localhost", "127.0.0.1"]
 PAGES = {"/": "index.html", "/calibrate": "calibrate.html", "/record": "record.html"}
 
 
@@ -43,9 +46,25 @@ def sse(event_id: int, event: dict) -> str:
     return f"id: {event_id}\ndata: {json.dumps(event)}\n\n"
 
 
-def make_app(hub: Hub, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> FastAPI:
+def make_app(hub: Hub, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+             hosts: list[str] = ()) -> FastAPI:
+    """hosts: extra names the app may be reached by (besides localhost), e.g. when WEBAPP_HOST is a lan ip."""
+    allowed = LOCAL_HOSTS + list(hosts)
     app = FastAPI(title="glovechestra web app")
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+    @app.middleware("http")
+    async def same_site_only(request: Request, call_next):
+        # a page on another site may post here from the user's browser (csrf); browsers send Origin on
+        # cross-site posts, so refuse any whose origin isn't one of our own names
+        origin = request.headers.get("origin")
+        if request.method != "GET" and origin and urlsplit(origin).hostname not in allowed:
+            return JSONResponse({"detail": "cross-site request refused"}, status_code=403)
+        return await call_next(request)
+
+    # dns rebinding: a site can make its own name resolve to 127.0.0.1, but the browser still sends
+    # that name as Host, so only our names get through (added last, so it runs first)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed)
 
     @app.exception_handler(c.ContractError)
     async def bad_value(request: Request, e: c.ContractError) -> JSONResponse:
