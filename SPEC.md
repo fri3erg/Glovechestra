@@ -70,7 +70,7 @@ Power: LiPo 1000 mAh → TP4056 (protected) → slide switch → MT3608 boost se
 | --- | --- | --- | --- | --- | --- |
 | `imu_sampler` | 6 | 1 | 100 Hz, hardware timer | reads both IMUs + flex ADCs | ring buffer + task notify to `recognizer` |
 | `contact_scanner` | 5 | 1 | 200 Hz | debounce pads, detect tap / double tap / slide | gesture queue |
-| `recognizer` | 4 | 1 | per window (default 1 s, 50% overlap) | features → classifier; hand-shape thresholds; clutch + mode state machine | gesture queue, event group bit ARMED |
+| `recognizer` | 4 | 1 | per motion trigger (window 600 ms, 100 ms of it before the trigger) | features → classifier; hand-shape thresholds; clutch + mode state machine | gesture queue, event group bit ARMED |
 | `comm` | 3 | 0 | event-driven | MQTT pub/sub, CoAP/HTTP telemetry | gesture queue, telemetry queue |
 | `config` | 2 | 0 | on message | applies parameters | mutex on shared config struct |
 | `haptics` | 2 | 0 | on request | buzz patterns | command queue |
@@ -101,12 +101,16 @@ validated by `backend/common/contract.py`; unknown fields are rejected.
 ### Telemetry (same JSON over CoAP or HTTP, chosen by `telemetry_protocol`)
 
 - `POST /samples`: `{"device":"<id>","label":"swipe_left","session":"s12","person":"elia","rate_hz":100,"frames":[[ax,ay,az,gx,gy,gz, ax2,ay2,az2,gx2,gy2,gz2, f1,f2,f3,f4], ...]}`
+  - units: acceleration in g, angular rate in °/s (both IMUs), flex as raw 12-bit ADC counts.
+  - one recording = one session: a single repetition of a gesture (~1.5 s after a countdown), or a
+    longer stretch of `none` activity.
 - `POST /metrics`: `{"device":"<id>","inference_us":..., "jitter_us":..., "heap":..., "rssi":..., "battery_v":...}`
 - Proxy: HTTP on port 8080, CoAP on UDP 5683.
 
 ### Runtime parameters
 
-`sampling_rate_hz` (25/50/100), `window_ms`, `window_overlap`, `confidence_thr`, `clutch_hold_ms`,
+`sampling_rate_hz` (25/50/100), `window_ms`, `pre_trigger_ms`, `trigger_dps`, `cooldown_ms`,
+`confidence_thr`, `clutch_hold_ms`,
 `idle_disarm_s`, `telemetry_protocol` (`http`|`coap`), `telemetry_period_s`, `mode` (`collect`|`infer`),
 `flex_min[4]`, `flex_max[4]`. Persist calibration in NVS.
 
@@ -159,6 +163,13 @@ sends `1` for `1.0`.
 ## 7. Recognition model
 
 - Classes: swipes (4), wrist rotate, flick up/down, plus `none` (typing, drinking, scratching…).
+- Windows are **motion-triggered** (changed from 1 s sliding windows, which reported a swipe 0.5–1.5 s
+  late): when the hand gyro magnitude reaches `trigger_dps`, one window of `window_ms` is taken,
+  starting `pre_trigger_ms` before the crossing, and classified once; triggers are ignored until the
+  window ends plus `cooldown_ms`. `analysis/segment.py` is the reference implementation; the firmware
+  port must give the same windows on the same input.
+- Training examples: the first triggered window of each gesture recording, and every triggered window
+  of a `none` recording. Gesture recordings with no trigger are dropped and counted.
 - Features per window and IMU: mean, std, min, max, energy, peak-to-peak per axis; axis correlations;
   hand minus forearm.
 - Models: decision tree and random forest (scikit-learn), leave-one-person-out validation.
@@ -177,7 +188,7 @@ sends `1` for `1.0`.
 Recognition accuracy (+F1, confusion matrix, leave-one-person-out); with vs without calibration;
 false activations per minute over 10 min of desk work, with vs without clutch; end-to-end latency
 (median, p95, by stage); on-device cost (inference µs, jitter, RAM/flash); HTTP vs CoAP (bytes, RTT,
-loss); sampling 25/50/100 Hz × two windows (accuracy vs latency vs battery); forecasting MAE/MSE vs
+loss); sampling 25/50/100 Hz × two window lengths (accuracy vs latency vs battery); forecasting MAE/MSE vs
 baseline. Each has a script in `analysis/eval/` that reads InfluxDB and writes figures for the report.
 
 ## 10. Repo layout

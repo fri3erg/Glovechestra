@@ -43,8 +43,12 @@ LAST_WILL = {"online": False}
 
 DEFAULT_CONFIG = {
     "sampling_rate_hz": 100,
-    "window_ms": 1000,
-    "window_overlap": 0.5,
+    # motion trigger: when hand gyro magnitude crosses trigger_dps, classify one window that starts
+    # pre_trigger_ms before the crossing and lasts window_ms; then ignore triggers for cooldown_ms
+    "window_ms": 600,
+    "pre_trigger_ms": 100,
+    "trigger_dps": 80.0,
+    "cooldown_ms": 250,
     "confidence_thr": 0.8,
     "clutch_hold_ms": 500,
     "idle_disarm_s": 10,
@@ -202,7 +206,9 @@ def frames(v: Any) -> str | None:
 CONFIG_FIELDS: dict[str, Check] = {
     "sampling_rate_hz": one_of(*SAMPLING_RATES_HZ),
     "window_ms": int_range(100, 5000),
-    "window_overlap": number_range(0, 1, hi_open=True),
+    "pre_trigger_ms": int_range(0, 1000),
+    "trigger_dps": number_range(1, 2000),
+    "cooldown_ms": int_range(0, 5000),
     "confidence_thr": number_range(0, 1),
     "clutch_hold_ms": int_range(100, 5000),
     "idle_disarm_s": int_range(1, 3600),
@@ -269,7 +275,10 @@ def _errors(kind: str, payload: dict) -> list[str]:
     if kind == "config/set":  # any subset of the parameters
         return _check_fields(payload, CONFIG_FIELDS, required=False)
     if kind == "config/state":  # always the full set
-        return _check_fields(payload, CONFIG_FIELDS, required=True)
+        errors = _check_fields(payload, CONFIG_FIELDS, required=True)
+        if not errors and payload["pre_trigger_ms"] >= payload["window_ms"]:
+            errors.append("pre_trigger_ms: must be shorter than window_ms")
+        return errors
     if kind == "status":
         if payload == LAST_WILL:  # the broker publishes this when the device drops off
             return []
