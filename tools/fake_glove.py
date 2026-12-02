@@ -206,9 +206,10 @@ def main() -> None:
     args = p.parse_args()
 
     connected = threading.Event()
-    start = time.monotonic()
+    # perf_counter: time.monotonic ticks in ~15.6 ms steps on windows, too coarse for latency
+    start = time.perf_counter()
     glove = FakeGlove(args.device, random.Random(args.seed),
-                      clock_ms=lambda: int((time.monotonic() - start) * 1000))
+                      clock_ms=lambda: int((time.perf_counter() - start) * 1000))
 
     def publish(msg: Message) -> None:
         client.publish(msg.topic, msg.payload, qos=msg.qos, retain=msg.retain)
@@ -253,7 +254,7 @@ def main() -> None:
 
     def done() -> bool:
         return ((args.count and sent >= args.count)
-                or (args.duration and time.monotonic() - start >= args.duration))
+                or (args.duration and time.perf_counter() - start >= args.duration))
 
     sent = 0
     try:
