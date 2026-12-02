@@ -140,6 +140,15 @@ sends `1` for `1.0`.
 - Desktop agent: subscribes to `gc/+/event/gesture`, looks up mapping (`mapping.json`, pushed by the
   web app), presses keys with pynput from an **allow-list** of shortcuts only, publishes ack, writes
   `command_exec`.
+  - The mapping names commands from `backend/agent/shortcuts.py` (e.g. `next_window`, `play_pause`),
+    never raw keys. The default is `backend/agent/mapping.default.json`; the live `mapping.json` is
+    git-ignored and reloaded when it changes; an invalid file keeps the previous mapping.
+  - Ack only for gestures that pressed a command. Duplicates (same device + `seq`, possible with QoS 1)
+    are pressed once; a device's `seq` memory resets when its status goes online (reboot restarts `seq`).
+  - `command_exec.latency_ms` is the agent's own stage (message received → keys pressed); the full
+    round trip is measured on the device from `seq` → ack.
+  - Mosquitto must run with `set_tcp_nodelay true`: without it, the event → ack round trip measured
+    42 ms median on localhost instead of 1 ms (Nagle's algorithm + delayed ACKs).
 - Web app pages: Calibrate (open hand / fist / each pad → min/max, IMU offsets → `config/set`),
   Record (guided countdown sessions, device in `collect` mode), Train (runs training, shows accuracy and
   confusion matrix, exports model header), Map (gesture × mode → shortcut table), Live (current gesture,

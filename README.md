@@ -84,6 +84,20 @@ python -m backend.proxy
 Switch the glove between HTTP and CoAP live by publishing `{"telemetry_protocol":"coap"}` to
 `gc/glove01/config/set`.
 
+### Desktop agent
+
+Turns gesture events into key presses on this PC, acks them, and logs `command_exec` to InfluxDB
+(skipped if `INFLUXDB_TOKEN` is not set).
+
+```bash
+python -m backend.agent --dry-run   # prints the keys instead of pressing them
+python -m backend.agent             # presses for real
+```
+
+Use `--dry-run` with the fake glove: its random gestures would otherwise Alt+Tab your desktop. The
+mapping is in `backend/agent/mapping.json` (created from `mapping.default.json` on first start) and is
+reloaded when the file changes. Only commands listed in `backend/agent/shortcuts.py` are allowed.
+
 ### Backend stack
 
 Step 02.
