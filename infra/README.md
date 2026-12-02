@@ -17,3 +17,10 @@ listener 1883
 allow_anonymous true
 set_tcp_nodelay true
 ```
+
+Security (from the step 14 review): with `allow_anonymous true`, anything on the network can publish
+`gc/<id>/event/gesture` and the desktop agent will press the mapped keys. The agent only obeys
+`AGENT_DEVICES`, but a device id is easy to fake. For the real stack: `allow_anonymous false`, a
+`password_file` with one user per client (each glove, agent, proxy, web app), and an `acl_file` so a
+glove can only publish `gc/<its id>/#` and only the agent can publish `gc/+/ack`. The Python services
+read `MQTT_USERNAME` / `MQTT_PASSWORD` from `.env`.

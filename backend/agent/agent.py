@@ -20,17 +20,27 @@ class Keyboard(Protocol):
     def press(self, command: str) -> None: ...
 
 
+def parse_devices(text: str) -> set[str] | None:
+    """'glove01, glove02' -> {'glove01', 'glove02'}; empty -> None (accept any device)."""
+    devices = {d.strip() for d in text.split(",") if d.strip()}
+    return devices or None
+
+
 class Agent:
     SEEN_LIMIT = 256  # recent seqs per device; duplicates arrive within moments, not hundreds later
 
     def __init__(self, mapping: Callable[[], Mapping], keyboard: Keyboard,
                  publish: Callable[[str, bytes], None], sink=None,
-                 clock_ms: Callable[[], int] = lambda: time.time_ns() // 1_000_000):
+                 clock_ms: Callable[[], int] = lambda: time.time_ns() // 1_000_000,
+                 allowed_devices: set[str] | None = None):
         self.mapping = mapping
         self.keyboard = keyboard
         self.publish = publish
         self.sink = sink  # None: run without influx
         self.clock_ms = clock_ms
+        # only gloves we expect may press keys. this is not authentication (a device id is easy to
+        # fake); that needs broker credentials and acls. it stops strangers and stray test devices.
+        self.allowed_devices = allowed_devices
         self.seen: dict[str, deque[int]] = {}
         self.rejected = 0
 
@@ -43,6 +53,10 @@ class Agent:
         except c.ContractError as e:
             self.rejected += 1
             log.warning("dropped %s: %s", topic, e)
+            return
+        if self.allowed_devices is not None and device not in self.allowed_devices:
+            self.rejected += 1
+            log.warning("dropped %s: device %r is not in AGENT_DEVICES", topic, device)
             return
         if kind == "status" and payload["online"]:
             self.seen.pop(device, None)  # a rebooted glove counts seq from 1 again

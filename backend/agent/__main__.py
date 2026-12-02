@@ -12,7 +12,7 @@ import os
 import paho.mqtt.client as mqtt
 from dotenv import load_dotenv
 
-from backend.agent.agent import Agent
+from backend.agent.agent import Agent, parse_devices
 from backend.agent.keyboard import DryRunKeyboard, PynputKeyboard
 from backend.agent.mapping import LIVE_PATH, MappingFile
 from backend.common import contract as c
@@ -39,11 +39,17 @@ def main() -> None:
 
     host, port = os.getenv("MQTT_HOST", "localhost"), int(os.getenv("MQTT_PORT", "1883"))
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="gc-agent")
+    if os.getenv("MQTT_USERNAME"):  # needed once the broker turns off anonymous access
+        client.username_pw_set(os.environ["MQTT_USERNAME"], os.getenv("MQTT_PASSWORD"))
+    allowed = parse_devices(os.getenv("AGENT_DEVICES", os.getenv("DEVICE_ID", "")))
+    if allowed is None:
+        log.warning("AGENT_DEVICES and DEVICE_ID are empty: any device may press keys")
     agent = Agent(
         mapping=MappingFile(args.mapping),
         keyboard=DryRunKeyboard() if args.dry_run else PynputKeyboard(),
         publish=lambda topic, payload: client.publish(topic, payload, qos=c.MQTT_KINDS["ack"].qos),
         sink=sink,
+        allowed_devices=allowed,
     )
 
     def on_connect(client, userdata, flags, reason_code, properties):
@@ -52,7 +58,8 @@ def main() -> None:
             return
         # status too: a glove coming back online resets its duplicate filter
         client.subscribe([(c.subscription("event/gesture"), 1), (c.subscription("status"), 1)])
-        log.info("listening on %s:%s%s", host, port, " (dry run)" if args.dry_run else "")
+        log.info("listening on %s:%s for %s%s", host, port, ", ".join(sorted(allowed or {"any device"})),
+                 " (dry run)" if args.dry_run else "")
 
     client.on_connect = on_connect
     client.on_message = lambda client, userdata, msg: agent.on_message(msg.topic, msg.payload)
