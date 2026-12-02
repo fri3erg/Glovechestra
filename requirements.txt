@@ -5,6 +5,7 @@ aiocoap>=0.4.7
 fastapi>=0.110
 uvicorn>=0.29
 python-dotenv>=1.0
+pynput>=1.7
 
 # tests
 pytest>=8
