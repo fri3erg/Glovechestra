@@ -56,6 +56,11 @@ Power: LiPo 1000 mAh → TP4056 (protected) → slide switch → MT3608 boost se
   fist (2 buzzes). When disarmed, no gesture events are published.
 - Modes: Navigate, Media, Present (each with its own buzz pattern). Mode is part of every event.
 - Mapping gesture × mode → shortcut lives in the web app / agent, not in firmware.
+- Gesture names in events (source of truth: `backend/common/contract.py`):
+  - trained (IMU classifier): `swipe_left`, `swipe_right`, `swipe_up`, `swipe_down`, `rotate_cw`,
+    `rotate_ccw`, `flick_up`, `flick_down`; recording also uses `none`.
+  - contact rules: `tap_index`, `double_tap_index`, `tap_middle`, `slide_forward`, `slide_back`.
+  - mode names: `navigate`, `media`, `present`. The fist is not a gesture event: it goes to `event/clutch`.
 
 ## 5. Firmware
 
@@ -87,6 +92,9 @@ Device modes: `collect` (streams labelled raw windows for training) and `infer` 
 | `gc/<id>/config/state` | dev →, retained | all current parameters |
 | `gc/<id>/cmd` | → dev | `{"cmd":"calibrate","step":"open"}`, `{"cmd":"record","label":"swipe_left","on":true}`, `{"cmd":"mode","value":"collect"}` |
 | `gc/<id>/ack` | agent → | `{"seq":41,"t_agent":...}` (device computes round-trip latency) |
+
+Calibrate steps: `open`, `fist`, `pads`, `still` (hand at rest, for IMU offsets). Every payload is
+validated by `backend/common/contract.py`; unknown fields are rejected.
 
 `ts` is milliseconds since boot (`esp_timer_get_time()/1000`); the device keeps `seq` → send time to compute RTT on ack.
 
