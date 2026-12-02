@@ -6,6 +6,7 @@ firmware and SPEC.md must change in the same commit.
 
 import json
 import math
+import re
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -177,6 +178,16 @@ def int_list(length: int, lo: int, hi: int) -> Check:
     return check
 
 
+PERSON_RE = re.compile(r"[a-z0-9_-]{1,32}")
+
+
+def person_id(v: Any) -> str | None:
+    # stored as an influx tag and used to split training data by person
+    if isinstance(v, str) and PERSON_RE.fullmatch(v):
+        return None
+    return "must be 1-32 characters of a-z, 0-9, _ or -"
+
+
 def frames(v: Any) -> str | None:
     if not isinstance(v, list) or not v:
         return "must be a non-empty list of frames"
@@ -216,6 +227,7 @@ SCHEMAS: dict[str, dict[str, Check]] = {
         "device": non_empty_str,
         "label": one_of(*RECORD_LABELS),
         "session": non_empty_str,
+        "person": person_id,
         "rate_hz": one_of(*SAMPLING_RATES_HZ),
         "frames": frames,
     },
@@ -233,7 +245,7 @@ STATUS_ONLINE_FIELDS: dict[str, Check] = {"online": is_bool, "fw": non_empty_str
 
 CMD_FIELDS: dict[str, dict[str, Check]] = {
     "calibrate": {"step": one_of(*CALIBRATE_STEPS)},
-    "record": {"label": one_of(*RECORD_LABELS), "on": is_bool},
+    "record": {"label": one_of(*RECORD_LABELS), "on": is_bool, "person": person_id},
     "mode": {"value": one_of(*DEVICE_MODES)},
 }
 

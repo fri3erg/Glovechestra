@@ -44,6 +44,7 @@ class FakeGlove:
         self.sent_at: dict[int, int] = {}  # seq -> send time, matched against acks
         self.rtts_ms: list[int] = []
         self.recording: str | None = None  # label being recorded in collect mode
+        self.person = ""  # who is recording; the glove only passes it along
         self.sessions = 0
 
     def _msg(self, kind: str, payload: dict) -> Message:
@@ -96,6 +97,7 @@ class FakeGlove:
             if payload["on"]:
                 self.sessions += 1  # each recording is its own session in influx
             self.recording = payload["label"] if payload["on"] else None
+            self.person = payload["person"]
             return []
         if kind == "ack":
             sent = self.sent_at.pop(payload["seq"], None)
@@ -127,7 +129,7 @@ class FakeGlove:
             for _ in range(n_frames)
         ]
         return {"device": self.device_id, "label": self.recording, "session": f"s{self.sessions}",
-                "rate_hz": self.config["sampling_rate_hz"], "frames": frames}
+                "person": self.person, "rate_hz": self.config["sampling_rate_hz"], "frames": frames}
 
 
 class TelemetrySender:

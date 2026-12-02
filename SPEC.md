@@ -90,7 +90,7 @@ Device modes: `collect` (streams labelled raw windows for training) and `infer` 
 | `gc/<id>/status` | dev →, retained | `{"online":true,"fw":"0.1.0","mode":"infer"}`; last will `{"online":false}` |
 | `gc/<id>/config/set` | → dev | any subset of the parameters below |
 | `gc/<id>/config/state` | dev →, retained | all current parameters |
-| `gc/<id>/cmd` | → dev | `{"cmd":"calibrate","step":"open"}`, `{"cmd":"record","label":"swipe_left","on":true}`, `{"cmd":"mode","value":"collect"}` |
+| `gc/<id>/cmd` | → dev | `{"cmd":"calibrate","step":"open"}`, `{"cmd":"record","label":"swipe_left","on":true,"person":"elia"}`, `{"cmd":"mode","value":"collect"}` |
 | `gc/<id>/ack` | agent → | `{"seq":41,"t_agent":...}` (device computes round-trip latency) |
 
 Calibrate steps: `open`, `fist`, `pads`, `still` (hand at rest, for IMU offsets). Every payload is
@@ -100,7 +100,7 @@ validated by `backend/common/contract.py`; unknown fields are rejected.
 
 ### Telemetry (same JSON over CoAP or HTTP, chosen by `telemetry_protocol`)
 
-- `POST /samples`: `{"device":"<id>","label":"swipe_left","session":"s12","rate_hz":100,"frames":[[ax,ay,az,gx,gy,gz, ax2,ay2,az2,gx2,gy2,gz2, f1,f2,f3,f4], ...]}`
+- `POST /samples`: `{"device":"<id>","label":"swipe_left","session":"s12","person":"elia","rate_hz":100,"frames":[[ax,ay,az,gx,gy,gz, ax2,ay2,az2,gx2,gy2,gz2, f1,f2,f3,f4], ...]}`
 - `POST /metrics`: `{"device":"<id>","inference_us":..., "jitter_us":..., "heap":..., "rssi":..., "battery_v":...}`
 - Proxy: HTTP on port 8080, CoAP on UDP 5683.
 
@@ -125,7 +125,7 @@ validated by `backend/common/contract.py`; unknown fields are rejected.
 
 | Measurement | Tags | Fields | Written by |
 | --- | --- | --- | --- |
-| `imu_raw` | device, label, session | hand_ax..hand_gz, arm_ax..arm_gz, flex1–flex4 (all float) | proxy |
+| `imu_raw` | device, label, session, person | hand_ax..hand_gz, arm_ax..arm_gz, flex1–flex4 (all float) | proxy |
 | `gesture_event` | device, gesture, mode | conf, seq | proxy |
 | `clutch_event` | device | armed | proxy |
 | `device_status` | device | online, fw, mode | proxy |

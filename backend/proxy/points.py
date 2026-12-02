@@ -48,7 +48,7 @@ def samples(p: dict, now_ns: int) -> list[Point]:
     points = []
     for i, frame in enumerate(p["frames"]):
         point = (Point("imu_raw").tag("device", p["device"]).tag("label", p["label"])
-                 .tag("session", p["session"])
+                 .tag("session", p["session"]).tag("person", p["person"])
                  .time(now_ns - (n - 1 - i) * period_ns, WritePrecision.NS))
         for name, value in zip(FRAME_FIELDS, frame):
             point.field(name, float(value))
