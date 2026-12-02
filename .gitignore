@@ -1,0 +1,43 @@
+# secrets: only the .example versions are committed
+.env
+firmware/sdkconfig.defaults.local
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ipynb_checkpoints/
+*.egg-info/
+
+# esp-idf: build output and the generated sdkconfig (sdkconfig.defaults is the source of truth)
+firmware/build/
+firmware/managed_components/
+firmware/sdkconfig
+firmware/sdkconfig.old
+firmware/dependencies.lock
+
+# recorded datasets can get large; keep the folder, not the data
+data/*
+!data/README.md
+
+# latex build files
+report/*.aux
+report/*.log
+report/*.out
+report/*.toc
+report/*.bbl
+report/*.blg
+report/*.synctex.gz
+report/*.fls
+report/*.fdb_latexmk
+
+# editors and os
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# local instructions for claude code
+CLAUDE.md
