@@ -90,20 +90,37 @@ Device modes: `collect` (streams labelled raw windows for training) and `infer` 
 | `gc/<id>/status` | dev →, retained | `{"online":true,"fw":"0.1.0","mode":"infer"}`; last will `{"online":false}` |
 | `gc/<id>/config/set` | → dev | any subset of the parameters below |
 | `gc/<id>/config/state` | dev →, retained | all current parameters |
-| `gc/<id>/cmd` | → dev | `{"cmd":"calibrate","step":"open"}`, `{"cmd":"record","label":"swipe_left","on":true,"person":"elia"}`, `{"cmd":"mode","value":"collect"}` |
+| `gc/<id>/cmd` | → dev | `{"cmd":"calibrate","step":"open"}`, `{"cmd":"record","label":"swipe_left","on":true,"person":"elia","session":"elia-20261202-153012-07"}`, `{"cmd":"mode","value":"collect"}` |
+| `gc/<id>/calibration` | dev → | `{"step":"open","ok":true,"values":[1510,1622,1480,1705]}`, the result of a calibrate cmd |
 | `gc/<id>/ack` | agent → | `{"seq":41,"t_agent":...}` (device computes round-trip latency) |
 
 Calibrate steps: `open`, `fist`, `pads`, `still` (hand at rest, for IMU offsets). Every payload is
 validated by `backend/common/contract.py`; unknown fields are rejected.
 
+- Calibration: the glove measures each step itself (about 1 s of readings), stores it in NVS and
+  publishes the result on `calibration` (not retained, so a page opened later never sees a stale
+  result). `values` per step:
+  - `open`: the 4 flex counts with the hand open, which become `flex_min`;
+  - `fist`: the 4 counts with a fist, which become `flex_max`;
+  - `still`: 6 gyro offsets in °/s (hand x, y, z, then forearm x, y, z);
+  - `pads`: 1 or 0 for each pad touched within 10 s (index tip, middle tip, slider 1–3).
+
+  `ok` is false when the hand moved during the step, a fist reads too close to the open hand, or a pad
+  was not touched. After `open` and `fist` the glove also republishes `config/state`. "min" and
+  "max" mean open and fist, not the smaller and larger number: a sensor can read lower when bent.
+- Recording: the web app names each session (`<person>-<date>-<time>-<n>`, unique across reboots)
+  and sends it in the record cmd; the glove copies it into `/samples`.
+
 `ts` is milliseconds since boot (`esp_timer_get_time()/1000`); the device keeps `seq` → send time to compute RTT on ack.
 
 ### Telemetry (same JSON over CoAP or HTTP, chosen by `telemetry_protocol`)
 
-- `POST /samples`: `{"device":"<id>","label":"swipe_left","session":"s12","person":"elia","rate_hz":100,"frames":[[ax,ay,az,gx,gy,gz, ax2,ay2,az2,gx2,gy2,gz2, f1,f2,f3,f4], ...]}`
+- `POST /samples`: `{"device":"<id>","label":"swipe_left","session":"elia-20261202-153012-07","person":"elia","rate_hz":100,"frames":[[ax,ay,az,gx,gy,gz, ax2,ay2,az2,gx2,gy2,gz2, f1,f2,f3,f4], ...]}`
   - units: acceleration in g, angular rate in °/s (both IMUs), flex as raw 12-bit ADC counts.
   - one recording = one session: a single repetition of a gesture (~1.5 s after a countdown), or a
     longer stretch of `none` activity.
+  - while recording, the glove posts every `rate_hz` frames (1 s), and the rest when the recording
+    stops.
 - `POST /metrics`: `{"device":"<id>","inference_us":..., "jitter_us":..., "heap":..., "rssi":..., "battery_v":...}`
 - Proxy: HTTP on port 8080, CoAP on UDP 5683.
 
@@ -119,7 +136,8 @@ validated by `backend/common/contract.py`; unknown fields are rejected.
 - `infra/docker-compose.yml`: Mosquitto (1883), InfluxDB 2.x (8086, bucket `glovechestra`), Grafana (3000, provisioned datasource + dashboards from `infra/grafana/`).
 - Proxy: logs protocol and payload size per message into `telemetry_stats`.
   - Point times are set by the proxy on arrival (the device only knows ms since boot); `/samples`
-    frames are spaced back from the arrival time by 1/`rate_hz`.
+    frames are spaced back from the arrival time by 1/`rate_hz`. A chunk of the same session always
+    starts after the previous chunk's last frame, so uneven network delays can't interleave them.
   - `wire_bytes` is the application-layer request size: for HTTP the request line + headers + body,
     for CoAP the header + token + options + payload, summed over blocks (block-wise transfer, 1024 B
     blocks). TCP/UDP/IP headers are not counted.
@@ -153,8 +171,8 @@ sends `1` for `1.0`.
     round trip is measured on the device from `seq` → ack.
   - Mosquitto must run with `set_tcp_nodelay true`: without it, the event → ack round trip measured
     42 ms median on localhost instead of 1 ms (Nagle's algorithm + delayed ACKs).
-- Web app pages: Calibrate (open hand / fist / each pad → min/max, IMU offsets → `config/set`),
-  Record (guided countdown sessions, device in `collect` mode), Train (runs training, shows accuracy and
+- Web app pages: Calibrate (sends each calibrate step and shows the glove's `calibration` result),
+  Record (guided countdown sessions in shuffled order, device in `collect` mode), Train (runs training, shows accuracy and
   confusion matrix, exports model header), Map (gesture × mode → shortcut table), Live (current gesture,
   mode, armed state, Grafana panels embedded).
 - Grafana panels: gesture timeline, count per gesture, mode and armed state, end-to-end latency,

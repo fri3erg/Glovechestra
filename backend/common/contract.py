@@ -1,4 +1,4 @@
-"""mqtt topics and json payloads shared by the device and every backend service (SPEC.md §5).
+"""mqtt topics and json payloads shared by the device and every backend service (SPEC.md Â§5).
 
 this file is the contract between the firmware and the backend: if a payload changes here, the
 firmware and SPEC.md must change in the same commit.
@@ -17,13 +17,13 @@ PREFIX = "gc"
 MODES = ("navigate", "media", "present")  # interaction modes, chosen with hand shapes
 DEVICE_MODES = ("collect", "infer")  # collect streams labelled data, infer only sends events
 
-# gestures the classifier learns from imu windows (SPEC.md §7)
+# gestures the classifier learns from imu windows (SPEC.md Â§7)
 TRAINED_GESTURES = (
     "swipe_left", "swipe_right", "swipe_up", "swipe_down",
     "rotate_cw", "rotate_ccw",
     "flick_up", "flick_down",
 )
-# gestures found by rules on the contact pads (SPEC.md §4)
+# gestures found by rules on the contact pads (SPEC.md Â§4)
 CONTACT_GESTURES = (
     "tap_index", "double_tap_index", "tap_middle",
     "slide_forward", "slide_back",
@@ -36,7 +36,7 @@ RECORD_LABELS = TRAINED_GESTURES + ("none",)
 CALIBRATE_STEPS = ("open", "fist", "pads", "still")  # still = hand at rest, for imu offsets
 TELEMETRY_PROTOCOLS = ("http", "coap")
 SAMPLING_RATES_HZ = (25, 50, 100)
-# frame layout, in g, °/s and raw adc counts; also the imu_raw field names in influx
+# frame layout, in g, Â°/s and raw adc counts; also the imu_raw field names in influx
 FRAME_FIELDS = (
     "hand_ax", "hand_ay", "hand_az", "hand_gx", "hand_gy", "hand_gz",
     "arm_ax", "arm_ay", "arm_az", "arm_gx", "arm_gy", "arm_gz",
@@ -88,6 +88,8 @@ MQTT_KINDS = {
     "config/state": TopicSpec(qos=1, retain=True),
     "cmd": TopicSpec(qos=1, retain=False),
     "ack": TopicSpec(qos=1, retain=False),
+    # not retained: a stale "ok" replayed to a page opened later would look like a fresh result
+    "calibration": TopicSpec(qos=1, retain=False),
 }
 
 
@@ -198,6 +200,24 @@ def person_id(v: Any) -> str | None:
     return "must be 1-32 characters of a-z, 0-9, _ or -"
 
 
+SESSION_RE = re.compile(r"[a-z0-9_-]{1,64}")
+
+
+def session_id(v: Any) -> str | None:
+    # an influx tag too; the web app makes it unique, e.g. elia-20261202-153012-07
+    if isinstance(v, str) and SESSION_RE.fullmatch(v):
+        return None
+    return "must be 1-64 characters of a-z, 0-9, _ or -"
+
+
+def number_list(max_len: int) -> Check:
+    def check(v):
+        if not isinstance(v, list) or len(v) > max_len or not all(map(_is_number, v)):
+            return f"must be a list of at most {max_len} numbers"
+        return None
+    return check
+
+
 def frames(v: Any) -> str | None:
     if not isinstance(v, list) or not v:
         return "must be a non-empty list of frames"
@@ -238,11 +258,14 @@ SCHEMAS: dict[str, dict[str, Check]] = {
     "samples": {
         "device": non_empty_str,
         "label": one_of(*RECORD_LABELS),
-        "session": non_empty_str,
+        "session": session_id,
         "person": person_id,
         "rate_hz": one_of(*SAMPLING_RATES_HZ),
         "frames": frames,
     },
+    # result of a calibrate cmd. values: open/fist -> 4 flex counts, still -> 6 gyro offsets in °/s
+    # (hand x,y,z then forearm x,y,z), pads -> 1/0 per pad touched (index, middle, 3 slider pads)
+    "calibration": {"step": one_of(*CALIBRATE_STEPS), "ok": is_bool, "values": number_list(FRAME_LEN)},
     "metrics": {
         "device": non_empty_str,
         "inference_us": int_range(0),
@@ -257,7 +280,7 @@ STATUS_ONLINE_FIELDS: dict[str, Check] = {"online": is_bool, "fw": non_empty_str
 
 CMD_FIELDS: dict[str, dict[str, Check]] = {
     "calibrate": {"step": one_of(*CALIBRATE_STEPS)},
-    "record": {"label": one_of(*RECORD_LABELS), "on": is_bool, "person": person_id},
+    "record": {"label": one_of(*RECORD_LABELS), "on": is_bool, "person": person_id, "session": session_id},
     "mode": {"value": one_of(*DEVICE_MODES)},
 }
 
