@@ -41,6 +41,7 @@ Thumbs.db
 
 # local instructions for claude code
 CLAUDE.md
+HISTORY.md
 
 # tests stay local
 tests/
