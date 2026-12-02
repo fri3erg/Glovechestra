@@ -48,3 +48,6 @@ tests/
 
 # live agent mapping, edited by the web app; the default is committed
 backend/agent/mapping.json
+
+# training output (figures, tables, models); regenerate with python -m analysis.train
+analysis/out/
