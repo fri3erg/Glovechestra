@@ -1,4 +1,5 @@
-"""writes points to influxdb in batches: at 100 hz one http request per frame would be too many."""
+"""writes points to influxdb in batches: at 100 hz one http request per frame would be too many.
+shared by the proxy and the desktop agent."""
 
 from influxdb_client import InfluxDBClient, Point, WriteOptions
 

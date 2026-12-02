@@ -15,7 +15,7 @@ from dotenv import load_dotenv
 from backend.common import contract as c
 from backend.proxy.coap_server import start_coap
 from backend.proxy.http_server import make_app
-from backend.proxy.influx_sink import InfluxSink
+from backend.common.influx_sink import InfluxSink
 from backend.proxy.service import Proxy
 
 log = logging.getLogger("proxy")
