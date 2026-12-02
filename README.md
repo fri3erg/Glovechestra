@@ -49,6 +49,27 @@ Filled in as the build steps land.
 
 Both copies are git-ignored; never commit them.
 
+### Python environment
+
+From the repo root:
+
+```bash
+python -m venv .venv
+.venv/Scripts/activate        # Windows (Git Bash); on Linux/macOS: source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+### Fake glove (no hardware needed)
+
+Publishes the same MQTT traffic as the ESP32 (status, config, clutch and gesture events) and answers
+`config/set`, `cmd` and `ack`. Needs a running broker (see Backend stack).
+
+```bash
+python -m tools.fake_glove --host localhost --device glove01 --interval 1 --per-arm 5
+```
+
+`--count N` stops after N gestures; `--seed` makes the gesture sequence repeatable.
+
 ### Backend stack
 
 Step 02.
