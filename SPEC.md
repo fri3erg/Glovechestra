@@ -114,17 +114,28 @@ validated by `backend/common/contract.py`; unknown fields are rejected.
 
 - `infra/docker-compose.yml`: Mosquitto (1883), InfluxDB 2.x (8086, bucket `glovechestra`), Grafana (3000, provisioned datasource + dashboards from `infra/grafana/`).
 - Proxy: logs protocol and payload size per message into `telemetry_stats`.
+  - Point times are set by the proxy on arrival (the device only knows ms since boot); `/samples`
+    frames are spaced back from the arrival time by 1/`rate_hz`.
+  - `wire_bytes` is the application-layer request size: for HTTP the request line + headers + body,
+    for CoAP the header + token + options + payload, summed over blocks (block-wise transfer, 1024 B
+    blocks). TCP/UDP/IP headers are not counted.
+  - On Windows aiocoap can't bind `0.0.0.0`, so CoAP binds `127.0.0.1` and the LAN address.
 
 ### InfluxDB measurements
 
-| Measurement | Tags | Fields |
-| --- | --- | --- |
-| `imu_raw` | device, label, session | ax..gz ×2, flex1–4 |
-| `gesture_event` | device, gesture, mode | conf, seq |
-| `command_exec` | device, command | seq, latency_ms |
-| `sys_metrics` | device | inference_us, jitter_us, heap, rssi, battery_v |
-| `telemetry_stats` | protocol | payload_bytes, rtt_ms |
-| `forecast` | target, model | predicted, actual |
+| Measurement | Tags | Fields | Written by |
+| --- | --- | --- | --- |
+| `imu_raw` | device, label, session | hand_ax..hand_gz, arm_ax..arm_gz, flex1–flex4 (all float) | proxy |
+| `gesture_event` | device, gesture, mode | conf, seq | proxy |
+| `clutch_event` | device | armed | proxy |
+| `device_status` | device | online, fw, mode | proxy |
+| `command_exec` | device, command | seq, latency_ms | agent |
+| `sys_metrics` | device | inference_us, jitter_us, heap, rssi, battery_v | proxy |
+| `telemetry_stats` | device, protocol, endpoint | payload_bytes, wire_bytes; rtt_ms (measured on the device, step 07) | proxy |
+| `forecast` | target, model | predicted, actual | forecasting |
+
+Float fields are always written as floats: InfluxDB fixes a field's type on first write, and JSON
+sends `1` for `1.0`.
 
 - Desktop agent: subscribes to `gc/+/event/gesture`, looks up mapping (`mapping.json`, pushed by the
   web app), presses keys with pynput from an **allow-list** of shortcuts only, publishes ack, writes
