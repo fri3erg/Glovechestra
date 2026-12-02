@@ -68,7 +68,21 @@ Publishes the same MQTT traffic as the ESP32 (status, config, clutch and gesture
 python -m tools.fake_glove --host localhost --device glove01 --interval 1 --per-arm 5
 ```
 
-`--count N` stops after N gestures; `--seed` makes the gesture sequence repeatable.
+`--count N` stops after N gestures, `--duration S` after S seconds; `--seed` makes the gesture
+sequence repeatable. It also posts `/metrics` (and `/samples` while recording in `collect` mode) to the
+proxy over HTTP or CoAP, following `telemetry_protocol` in its config; `--no-telemetry` turns that off.
+
+### Data proxy
+
+Receives telemetry over HTTP (8080) and CoAP (UDP 5683), listens to `gc/#` on MQTT, and writes it all
+to InfluxDB. Needs the broker and InfluxDB running and the InfluxDB settings in `.env`.
+
+```bash
+python -m backend.proxy
+```
+
+Switch the glove between HTTP and CoAP live by publishing `{"telemetry_protocol":"coap"}` to
+`gc/glove01/config/set`.
 
 ### Backend stack
 
