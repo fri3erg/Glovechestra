@@ -58,8 +58,8 @@ def _gesture(label: str, n: int, amp: float) -> np.ndarray:
 DURATION_S = {"swipe": 0.4, "rotate": 0.45, "flick": 0.2}
 
 
-def _gesture_clip(label, rate, rng, person) -> np.ndarray:
-    n = int(CLIP_S * rate)
+def _gesture_clip(label, rate, rng, person, seconds=CLIP_S) -> np.ndarray:
+    n = int(seconds * rate)
     f = _rest(n, rng, person["noise"], person["flex_open"])
     dur = DURATION_S[label.split("_")[0]] * person["speed"] * rng.uniform(0.9, 1.1)
     k = max(3, int(dur * rate))
@@ -87,20 +87,32 @@ def _none_clip(seconds, rate, rng, person) -> np.ndarray:
     return _tilt(f, person["tilt"])
 
 
+def random_person(rng) -> dict:
+    """how one person moves and wears the glove."""
+    return {"amp": rng.uniform(0.75, 1.3), "speed": rng.uniform(0.8, 1.25),
+            "noise": rng.uniform(0.7, 1.5), "tilt": rng.uniform(-15, 15),
+            "flex_open": rng.uniform(1200, 2200, 4)}
+
+
+def recording(label: str, seconds: float, rate_hz: int, rng, person: dict) -> np.ndarray:
+    """(n, 16) frames: one repetition 0.3-0.6 s in, then rest; or `none` activity throughout.
+    also used by tools/fake_glove.py, so data recorded through the web app can be trained on."""
+    if label == "none":
+        return _none_clip(seconds, rate_hz, rng, person)
+    return _gesture_clip(label, rate_hz, rng, person, seconds)
+
+
 def synthetic_clips(persons: int = 4, reps: int = 20, seed: int = 0, rate_hz: int = 100,
                     none_seconds: float = 20) -> list[Clip]:
     rng = np.random.default_rng(seed)
     clips = []
     for p in range(1, persons + 1):
         name = f"p{p}"
-        person = {"amp": rng.uniform(0.75, 1.3), "speed": rng.uniform(0.8, 1.25),
-                  "noise": rng.uniform(0.7, 1.5), "tilt": rng.uniform(-15, 15),
-                  "flex_open": rng.uniform(1200, 2200, 4)}
+        person = random_person(rng)
         for label in RECORD_LABELS:
             count = max(1, reps // 4) if label == "none" else reps
             for k in range(count):
-                frames = (_none_clip(none_seconds, rate_hz, rng, person) if label == "none"
-                          else _gesture_clip(label, rate_hz, rng, person))
+                frames = recording(label, none_seconds if label == "none" else CLIP_S, rate_hz, rng, person)
                 clips.append(Clip(person=name, session=f"{name}-{label}-{k}", label=label,
                                   rate_hz=rate_hz, frames=frames))
     assert {c.label for c in clips} == set(TRAINED_GESTURES) | {"none"}
