@@ -18,8 +18,10 @@ import urllib.request
 from typing import Callable, NamedTuple
 
 import aiocoap
+import numpy as np
 import paho.mqtt.client as mqtt
 
+from analysis import synthetic
 from backend.common import contract as c
 
 
@@ -30,8 +32,26 @@ class Message(NamedTuple):
     retain: bool
 
 
+class Recording:
+    """one recording session: frames are made up front and released as the clock passes."""
+
+    def __init__(self, cmd: dict, rate_hz: int, start_ms: int, frames: np.ndarray):
+        self.label, self.person, self.session = cmd["label"], cmd["person"], cmd["session"]
+        self.rate_hz = rate_hz
+        self.start_ms = start_ms
+        self.stop_ms: int | None = None
+        self.frames = frames
+        self.sent = 0
+
+    def due(self, now_ms: int) -> int:
+        """frames sampled so far: none after the stop, and never more than were made."""
+        end = now_ms if self.stop_ms is None else min(now_ms, self.stop_ms)
+        return min(len(self.frames), (end - self.start_ms) * self.rate_hz // 1000)
+
+
 class FakeGlove:
     FW = "fake-0.1.0"
+    MAX_RECORDING_S = {"gesture": 10, "none": 120}  # frames made per recording
 
     def __init__(self, device_id: str, rng: random.Random, clock_ms: Callable[[], int]):
         self.device_id = device_id
@@ -43,9 +63,12 @@ class FakeGlove:
         self.seq = 0
         self.sent_at: dict[int, int] = {}  # seq -> send time, matched against acks
         self.rtts_ms: list[int] = []
-        self.recording: str | None = None  # label being recorded in collect mode
-        self.person = ""  # who is recording; the glove only passes it along
-        self.sessions = 0
+        self.recording: Recording | None = None  # in collect mode, between record on and off
+        self.stopped: list[Recording] = []  # stopped, with frames still to send
+        self.lock = threading.Lock()  # record cmds arrive on the mqtt thread, chunks leave on another
+        # gesture shapes from analysis/synthetic.py, for one made-up person per glove
+        self.np_rng = np.random.default_rng(rng.getrandbits(32))
+        self.person_shape = synthetic.random_person(self.np_rng)
 
     def _msg(self, kind: str, payload: dict) -> Message:
         spec = c.MQTT_KINDS[kind]
@@ -94,17 +117,46 @@ class FakeGlove:
             self.config["mode"] = payload["value"]
             return [self._status(), self._state()]
         if kind == "cmd" and payload["cmd"] == "record":
-            if payload["on"]:
-                self.sessions += 1  # each recording is its own session in influx
-            self.recording = payload["label"] if payload["on"] else None
-            self.person = payload["person"]
+            self._record(payload)
             return []
+        if kind == "cmd" and payload["cmd"] == "calibrate":
+            return self._calibrate(payload["step"])
         if kind == "ack":
             sent = self.sent_at.pop(payload["seq"], None)
             if sent is not None:  # qos 1 can deliver an ack twice; only the first counts
                 self.rtts_ms.append(self.clock_ms() - sent)
             return []
-        return []  # calibrate only matters on the real device
+        return []
+
+    def _record(self, cmd: dict) -> None:
+        with self.lock:
+            self._record_locked(cmd)
+
+    def _record_locked(self, cmd: dict) -> None:
+        if self.recording is not None:  # a new start or a stop both end the current one
+            self.recording.stop_ms = self.clock_ms()
+            self.stopped.append(self.recording)
+            self.recording = None
+        if not cmd["on"] or self.config["mode"] != "collect":  # the device records only in collect
+            return
+        rate = self.config["sampling_rate_hz"]
+        seconds = self.MAX_RECORDING_S["none" if cmd["label"] == "none" else "gesture"]
+        frames = synthetic.recording(cmd["label"], seconds, rate, self.np_rng, self.person_shape)
+        self.recording = Recording(cmd, rate, self.clock_ms(), frames)
+
+    def _calibrate(self, step: str) -> list[Message]:
+        """instant made-up results; the real glove averages about 1 s of readings first."""
+        flex_open = self.person_shape["flex_open"]
+        if step in ("open", "fist"):
+            raw = flex_open if step == "open" else flex_open + 1400  # bent sensors read higher here
+            values = [int(min(c.ADC_MAX, v + self.rng.gauss(0, 15))) for v in raw]
+            self.config["flex_min" if step == "open" else "flex_max"] = values
+        elif step == "still":
+            values = [round(self.rng.gauss(0, 1.5), 2) for _ in range(6)]  # gyro bias, °/s
+        else:  # pads: every pad touched
+            values = [1, 1, 1, 1, 1]
+        out = [self._msg("calibration", {"step": step, "ok": True, "values": values})]
+        return out + [self._state()] if step in ("open", "fist") else out
 
     # --- telemetry (sent over http or coap, per config["telemetry_protocol"]) ---
 
@@ -118,18 +170,29 @@ class FakeGlove:
             "battery_v": round(4.2 - self.clock_ms() / 3_600_000 * 0.3, 3),  # slow drain
         }
 
-    def samples_payload(self, n_frames: int) -> dict | None:
-        """a window of random frames, only while recording in collect mode."""
-        if self.recording is None or self.config["mode"] != "collect":
-            return None
-        frames = [
-            [round(self.rng.gauss(0, 1), 3) for _ in range(6)]       # hand imu
-            + [round(self.rng.gauss(0, 0.3), 3) for _ in range(6)]   # forearm imu
-            + [self.rng.randint(1000, 3000) for _ in range(4)]       # flex adc
-            for _ in range(n_frames)
-        ]
-        return {"device": self.device_id, "label": self.recording, "session": f"s{self.sessions}",
-                "person": self.person, "rate_hz": self.config["sampling_rate_hz"], "frames": frames}
+    def samples_payload(self) -> dict | None:
+        """the next chunk to post: a full second of frames while recording, the rest once stopped.
+        call until it returns None."""
+        with self.lock:
+            return self._next_chunk(self.clock_ms())
+
+    def _next_chunk(self, now: int) -> dict | None:
+        while self.stopped:
+            rec = self.stopped[0]
+            if rec.sent < rec.due(now):
+                return self._chunk(rec, rec.due(now))
+            self.stopped.pop(0)
+        rec = self.recording
+        if rec is not None and rec.due(now) - rec.sent >= rec.rate_hz:
+            return self._chunk(rec, rec.sent + rec.rate_hz)
+        return None
+
+    def _chunk(self, rec: Recording, upto: int) -> dict:
+        frames = [[round(float(x), 3) for x in f[:12]] + [int(x) for x in f[12:]]  # flex is adc counts
+                  for f in rec.frames[rec.sent:upto]]
+        rec.sent = upto
+        return {"device": self.device_id, "label": rec.label, "session": rec.session,
+                "person": rec.person, "rate_hz": rec.rate_hz, "frames": frames}
 
 
 class TelemetrySender:
@@ -150,10 +213,8 @@ class TelemetrySender:
         last_metrics = float("-inf")
         try:
             while not stop.is_set():
-                await asyncio.sleep(1.0)
-                # one second of frames per post, like a 1 s window on the device
-                samples = self.glove.samples_payload(self.glove.config["sampling_rate_hz"])
-                if samples:
+                await asyncio.sleep(0.1)  # short, so a stopped recording's tail goes out at once
+                while (samples := self.glove.samples_payload()) is not None:
                     await self._send("samples", samples)
                 if time.monotonic() - last_metrics >= self.glove.config["telemetry_period_s"]:
                     last_metrics = time.monotonic()
