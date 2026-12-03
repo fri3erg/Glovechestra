@@ -8,19 +8,24 @@ from pathlib import Path
 from typing import Awaitable, Callable
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel, Field
 
+from backend.agent import mapping as agent_mapping
+from backend.agent.shortcuts import ALLOWLIST
 from backend.common import contract as c
 from backend.webapp.hub import Hub, RecordingBusy
+from backend.webapp.trainer import Trainer, TrainerBusy
 from backend.webapp.plan import COUNTDOWN_S, INSTRUCTIONS, record_plan, seconds_for
 
 STATIC = Path(__file__).parent / "static"
 LOCAL_HOSTS = ["localhost", "127.0.0.1"]
-PAGES = {"/": "index.html", "/calibrate": "calibrate.html", "/record": "record.html"}
+PAGES = {"/": "index.html", "/calibrate": "calibrate.html", "/record": "record.html",
+         "/train": "train.html", "/map": "map.html", "/live": "live.html"}
+TRAIN_OUT = Path(__file__).resolve().parents[2] / "analysis" / "out"
 
 
 class ModeBody(BaseModel):
@@ -36,6 +41,10 @@ class RecordBody(BaseModel):
     person: str
 
 
+class TrainBody(BaseModel):
+    source: str
+
+
 class PlanBody(BaseModel):
     reps: int = Field(ge=0, le=50)
     none_reps: int = Field(ge=0, le=20)
@@ -47,9 +56,14 @@ def sse(event_id: int, event: dict) -> str:
 
 
 def make_app(hub: Hub, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
-             hosts: list[str] = ()) -> FastAPI:
-    """hosts: extra names the app may be reached by (besides localhost), e.g. when WEBAPP_HOST is a lan ip."""
+             hosts: list[str] = (), mapping_path: Path = agent_mapping.LIVE_PATH,
+             trainer: Trainer | None = None, grafana_panels: list[str] = ()) -> FastAPI:
+    """hosts: extra names the app may be reached by (besides localhost), e.g. when WEBAPP_HOST is a lan ip.
+    mapping_path: the agent's live mapping file. grafana_panels: embed urls for the live page."""
     allowed = LOCAL_HOSTS + list(hosts)
+    trainer = trainer or Trainer(TRAIN_OUT)
+    # only http(s) urls end up in an iframe src: a javascript: url would run in our page
+    panels = [u for u in grafana_panels if urlsplit(u).scheme in ("http", "https")]
     app = FastAPI(title="glovechestra web app")
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
@@ -70,8 +84,13 @@ def make_app(hub: Hub, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     async def bad_value(request: Request, e: c.ContractError) -> JSONResponse:
         return JSONResponse({"detail": str(e)}, status_code=422)
 
+    @app.exception_handler(agent_mapping.MappingError)
+    async def bad_mapping(request: Request, e: agent_mapping.MappingError) -> JSONResponse:
+        return JSONResponse({"detail": str(e)}, status_code=422)
+
     @app.exception_handler(RecordingBusy)
-    async def busy(request: Request, e: RecordingBusy) -> JSONResponse:
+    @app.exception_handler(TrainerBusy)
+    async def busy(request: Request, e: Exception) -> JSONResponse:
         return JSONResponse({"detail": str(e)}, status_code=409)
 
     for path, name in PAGES.items():
@@ -115,6 +134,42 @@ def make_app(hub: Hub, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
         if body.reps + body.none_reps == 0:
             raise c.ContractError("plan: nothing to record")
         return {"plan": record_plan(body.reps, body.none_reps, random.Random())}
+
+    # --- map: the desktop agent's gesture x mode -> command table ---
+
+    @app.get("/api/mapping")
+    def get_mapping() -> dict:
+        return {"mapping": agent_mapping.read(mapping_path), "modes": list(c.MODES),
+                "gestures": list(c.GESTURES), "commands": {k: list(v) for k, v in ALLOWLIST.items()}}
+
+    @app.put("/api/mapping")
+    def put_mapping(body: dict) -> dict:
+        # the agent notices the new file by its mtime and reloads it: no restart, no message needed
+        return {"mapping": agent_mapping.save(mapping_path, body)}
+
+    # --- train ---
+
+    @app.get("/api/train")
+    def train_status() -> dict:
+        return trainer.status()
+
+    @app.post("/api/train", status_code=202)
+    def train(body: TrainBody) -> dict:
+        trainer.start(body.source)
+        return trainer.status()
+
+    @app.get("/api/train/figure/{name}")
+    def figure(name: str) -> FileResponse:
+        path = trainer.figure(name)  # only the known figure names, never a path from the url
+        if path is None:
+            raise HTTPException(404, "no figure yet: run a training first")
+        return FileResponse(path, headers={"Cache-Control": "no-cache"})
+
+    # --- live ---
+
+    @app.get("/api/live")
+    def live() -> dict:
+        return {"grafana_panels": panels}
 
     @app.get("/api/events")
     async def events(request: Request) -> StreamingResponse:

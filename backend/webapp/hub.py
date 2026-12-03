@@ -24,7 +24,8 @@ class RecordingBusy(Exception):
 
 class Hub:
     EVENTS_KEPT = 500  # what a page that reconnects can catch up on
-    KINDS = ("status", "config/state", "calibration")  # what the web app subscribes to
+    # what the web app subscribes to: glove state for calibrate/record, and the live traffic
+    KINDS = ("status", "config/state", "calibration", "event/gesture", "event/clutch", "ack")
 
     def __init__(self, publish: Publish, now: Callable[[], datetime] = datetime.now):
         self.publish = publish
@@ -50,17 +51,29 @@ class Hub:
             log.warning("dropped %s: %s", topic, e)
             return
         with self.lock:
-            dev = self.devices.setdefault(device, {"online": False, "fw": None, "mode": None, "config": None})
+            dev = self.devices.setdefault(device, {"online": False, "fw": None, "mode": None, "config": None,
+                                                   "armed": False, "interaction_mode": None,
+                                                   "last_gesture": None})
             if kind == "status":
                 dev.update(payload)  # the last will only has online=false, the rest stays as it was
                 if not payload["online"]:
                     self.recording.pop(device, None)
+                    dev["armed"] = False  # a glove that dropped off can't be pressing anything
                 self._event({"type": "status", "device": device, **dev})
             elif kind == "config/state":
                 dev["config"] = payload
                 self._event({"type": "config", "device": device, "config": payload})
             elif kind == "calibration":
                 self._event({"type": "calibration", "device": device, **payload})
+            elif kind == "event/gesture":
+                dev["last_gesture"] = payload
+                dev["interaction_mode"] = payload["mode"]  # the glove reports it only with gestures
+                self._event({"type": "gesture", "device": device, **payload})
+            elif kind == "event/clutch":
+                dev["armed"] = payload["armed"]
+                self._event({"type": "clutch", "device": device, **payload})
+            elif kind == "ack":  # the agent pressed the command for this seq
+                self._event({"type": "ack", "device": device, **payload})
 
     def _event(self, event: dict) -> None:
         self.events.append((next(self.event_ids), event))

@@ -1,4 +1,4 @@
-"""starts the web app: calibrate and record pages (step 11), talking to the gloves over mqtt.
+"""starts the web app: calibrate, record (step 11), train, map and live (step 15) pages.
 
 run from the repo root:  python -m backend.webapp      then open http://localhost:8000
 settings come from .env (see .env.example).
@@ -6,11 +6,13 @@ settings come from .env (see .env.example).
 
 import logging
 import os
+from pathlib import Path
 
 import paho.mqtt.client as mqtt
 import uvicorn
 from dotenv import load_dotenv
 
+from backend.agent import mapping as agent_mapping
 from backend.common import contract as c
 from backend.webapp.app import make_app
 from backend.webapp.hub import Hub
@@ -46,7 +48,11 @@ def main() -> None:
     log.info("web app on http://%s:%s", "localhost" if web_host == "127.0.0.1" else web_host, web_port)
     try:
         extra = [] if web_host in ("127.0.0.1", "localhost", "0.0.0.0") else [web_host]
-        uvicorn.run(make_app(hub, hosts=extra), host=web_host, port=web_port, log_level="warning")
+        panels = [u.strip() for u in os.getenv("GRAFANA_PANELS", "").split(",") if u.strip()]
+        mapping = Path(os.getenv("MAPPING_FILE") or agent_mapping.LIVE_PATH)  # the file the agent watches
+        uvicorn.run(make_app(hub, hosts=extra, grafana_panels=panels, mapping_path=mapping),
+                    host=web_host, port=web_port,
+                    log_level="warning")
     finally:
         client.loop_stop()
         client.disconnect()
