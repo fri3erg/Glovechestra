@@ -24,3 +24,11 @@ Security (from the step 14 review): with `allow_anonymous true`, anything on the
 `password_file` with one user per client (each glove, agent, proxy, web app), and an `acl_file` so a
 glove can only publish `gc/<its id>/#` and only the agent can publish `gc/+/ack`. The Python services
 read `MQTT_USERNAME` / `MQTT_PASSWORD` from `.env`.
+
+## Grafana panels in the web app (step 15)
+
+The web app's Live page shows Grafana panels in iframes. Grafana refuses to be framed unless
+`GF_SECURITY_ALLOW_EMBEDDING=true` is set on the container. The panel links (panel menu → Share →
+Embed, the `/d-solo/...` URL) go in `.env` as `GRAFANA_PANELS`, comma separated. Viewers must be logged
+in to Grafana in the same browser, or anonymous viewing must be enabled for that org.
+

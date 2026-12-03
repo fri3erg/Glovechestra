@@ -102,8 +102,8 @@ reloaded when the file changes. Only commands listed in `backend/agent/shortcuts
 
 ### Web app
 
-Calibrate and Record pages (Train, Map and Live come in step 15). Needs the broker; recording also
-needs the proxy and InfluxDB, which store what the glove posts.
+Pages for everything around the glove. Needs the broker; recording also needs the proxy and InfluxDB,
+which store what the glove posts.
 
 ```bash
 python -m backend.webapp      # then open http://127.0.0.1:8000
@@ -114,6 +114,12 @@ python -m backend.webapp      # then open http://127.0.0.1:8000
 - **Record**: enter who is wearing the glove and how many repetitions. The page switches the glove to
   `collect` and runs a shuffled plan, with a 3 s countdown and a beep before each recording. The server
   times each recording (1.5 s, or 20 s for `none`), so closing the tab can't leave the glove recording.
+- **Train**: runs `analysis.train` on the InfluxDB recordings (or synthetic data) and shows accuracy,
+  macro F1, per-person and per-class results and the confusion matrices.
+- **Map**: the gesture × mode → command table of the desktop agent. Saving writes the agent's mapping
+  file (`MAPPING_FILE`, default `backend/agent/mapping.json`); the agent uses it from the next gesture.
+- **Live**: the clutch state, mode and last gesture of the chosen glove, recent gestures with the
+  command each one pressed, and Grafana panels listed in `GRAFANA_PANELS`.
 
 It listens on 127.0.0.1 only (`WEBAPP_HOST`/`WEBAPP_PORT` in `.env`), because the pages can put the
 glove in collect mode.
