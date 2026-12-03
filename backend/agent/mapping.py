@@ -5,7 +5,10 @@ shape: {"navigate": {"swipe_right": "next_window", ...}, "media": {...}, "presen
 
 import json
 import logging
+import os
 import shutil
+import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +56,34 @@ def load(path: Path) -> Mapping:
     except (OSError, ValueError) as e:
         raise MappingError(f"can't read {path}: {e}") from e
     return validate(data)
+
+
+def read(path: Path = LIVE_PATH) -> Mapping:
+    """the live mapping, or the default when the agent hasn't created the live file yet."""
+    return load(path if Path(path).exists() else DEFAULT_PATH)
+
+
+def save(path: Path, data: Any) -> Mapping:
+    """validate, then replace the file in one step: the agent never reads a half-written mapping."""
+    mapping = validate(data)
+    path = Path(path)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".mapping-", suffix=".json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(mapping, f, indent=2)
+            f.write("\n")
+        for attempt in range(5):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:  # windows: the agent has the file open for a moment
+                if attempt == 4:
+                    raise
+                time.sleep(0.05)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+    return mapping
 
 
 class MappingFile:
