@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Live · Glovechestra</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <strong>Glovechestra</strong>
+  <nav></nav>
+  <div class="glove"><select id="device"></select><span id="device-state" class="pill">–</span></div>
+</header>
+<main>
+  <h1>Live</h1>
+  <p class="lead">What the chosen glove is doing right now, and what the desktop agent did about it.</p>
+
+  <div class="grid">
+    <div class="card"><div class="muted">clutch</div><div class="tile" id="armed">–</div></div>
+    <div class="card"><div class="muted">mode</div><div class="tile" id="mode">–</div></div>
+    <div class="card"><div class="muted">last gesture</div><div class="tile" id="gesture">–</div>
+      <div class="muted" id="gesture-detail"></div></div>
+  </div>
+
+  <div class="card">
+    <strong>Recent gestures</strong>
+    <table>
+      <thead><tr><th>time</th><th>gesture</th><th>conf</th><th>mode</th><th>command</th><th>agent</th></tr></thead>
+      <tbody id="recent"></tbody>
+    </table>
+  </div>
+
+  <div id="panels"></div>
+</main>
+<style>.tile { font-size: 1.8rem; font-weight: 700; }</style>
+<script type="module">
+  import { api, devices, onEvent, currentDevice } from "/static/common.js";
+
+  const $ = (id) => document.getElementById(id);
+  const KEEP = 20;
+  let mapping = (await api("/api/mapping")).mapping;
+  const rows = new Map();  // "device/seq" -> table row, to tick it when the agent acks
+
+  // the map page may change it meanwhile: re-read it now and then, it's a small file
+  setInterval(async () => { mapping = (await api("/api/mapping")).mapping; }, 5000);
+
+  function renderTiles() {
+    const d = devices[currentDevice()];
+    $("armed").textContent = !d ? "–" : d.armed ? "armed" : "disarmed";
+    $("armed").className = "tile " + (d?.armed ? "ok" : "muted");
+    $("mode").textContent = d?.interaction_mode ?? "–";
+    const g = d?.last_gesture;
+    $("gesture").textContent = g ? g.gesture : "–";
+    $("gesture-detail").textContent = g ? `conf ${g.conf.toFixed(2)} · ${mapping[g.mode]?.[g.gesture] ?? "not mapped"}` : "";
+  }
+
+  function addRow(e) {
+    const command = mapping[e.mode]?.[e.gesture];
+    const row = $("recent").insertRow(0);
+    for (const text of [new Date().toLocaleTimeString(), e.gesture, e.conf.toFixed(2), e.mode,
+                        command ?? "—", command ? "…" : ""]) {
+      row.insertCell().textContent = text;
+    }
+    rows.set(`${e.device}/${e.seq}`, row);
+    while ($("recent").rows.length > KEEP) $("recent").deleteRow(-1);
+  }
+
+  onEvent(e => {
+    if (e.device && e.device !== currentDevice() && e.type !== "picked") return;
+    if (e.type === "gesture") {
+      Object.assign(devices[e.device] ??= {}, { last_gesture: e, interaction_mode: e.mode });
+      addRow(e);
+    } else if (e.type === "clutch") {
+      (devices[e.device] ??= {}).armed = e.armed;
+    } else if (e.type === "ack") {
+      const row = rows.get(`${e.device}/${e.seq}`);
+      if (row) { row.cells[5].textContent = "pressed ✓"; row.cells[5].className = "ok"; }
+    } else if (e.type === "picked") {
+      $("recent").replaceChildren();
+      rows.clear();
+    }
+    renderTiles();
+  });
+  renderTiles();
+
+  // grafana panels (dashboards are steps 08 and 17); urls come from GRAFANA_PANELS in .env
+  const { grafana_panels } = await api("/api/live");
+  for (const url of grafana_panels) {
+    const frame = document.createElement("iframe");
+    frame.src = url;
+    frame.style.cssText = "width: 100%; height: 260px; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 1rem";
+    $("panels").append(frame);
+  }
+  if (!grafana_panels.length) {
+    $("panels").innerHTML = `<p class="muted">No Grafana panels yet: set <code>GRAFANA_PANELS</code> in
+      <code>.env</code> to their embed links (Grafana: panel menu → Share → Embed).</p>`;
+  }
+</script>
+</body>
+</html>

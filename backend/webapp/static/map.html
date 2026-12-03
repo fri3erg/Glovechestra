@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Map · Glovechestra</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <strong>Glovechestra</strong>
+  <nav></nav>
+  <div class="glove"><select id="device"></select><span id="device-state" class="pill">–</span></div>
+</header>
+<main>
+  <h1>Map gestures to commands</h1>
+  <p class="lead">What the desktop agent presses for each gesture, in each mode. Saving writes the agent's
+    <code>mapping.json</code>; the agent notices the change and uses it from the next gesture, no restart.
+    Only commands from the agent's allow-list can be chosen.</p>
+  <div class="card">
+    <table>
+      <thead id="head"></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <p>
+      <button id="save" disabled>Save</button>
+      <button class="ghost" id="undo" disabled>Undo changes</button>
+      <span id="saved" class="muted"></span>
+    </p>
+    <p class="error" id="error"></p>
+  </div>
+</main>
+<script type="module">
+  import { api } from "/static/common.js";
+
+  const $ = (id) => document.getElementById(id);
+  const CONTACT = new Set(["tap_index", "double_tap_index", "tap_middle", "slide_forward", "slide_back"]);
+  const { modes, gestures, commands, mapping: loaded } = await api("/api/mapping");
+  let saved = structuredClone(loaded);
+
+  const keys = (name) => commands[name].join("+").replace("cmd", "win");
+  $("head").innerHTML = `<tr><th>gesture</th>${modes.map(m => `<th>${m}</th>`).join("")}</tr>`;
+
+  const selects = {};  // "mode/gesture" -> <select>
+  for (const g of gestures) {
+    const row = $("rows").insertRow();
+    row.insertCell().innerHTML = `${g} <span class="muted small">${CONTACT.has(g) ? "pads" : "motion"}</span>`;
+    for (const m of modes) {
+      const sel = document.createElement("select");
+      sel.append(new Option("—", ""));
+      for (const name of Object.keys(commands)) sel.append(new Option(`${name} (${keys(name)})`, name));
+      sel.onchange = changed;
+      selects[`${m}/${g}`] = sel;
+      row.insertCell().append(sel);
+    }
+  }
+
+  function show(mapping) {
+    for (const m of modes) for (const g of gestures) selects[`${m}/${g}`].value = mapping[m][g] ?? "";
+    changed();
+  }
+
+  function current() {
+    const out = Object.fromEntries(modes.map(m => [m, {}]));
+    for (const m of modes) for (const g of gestures) {
+      const v = selects[`${m}/${g}`].value;
+      if (v) out[m][g] = v;  // an empty cell means: this gesture does nothing in this mode
+    }
+    return out;
+  }
+
+  function changed() {
+    const dirty = JSON.stringify(current()) !== JSON.stringify(saved);
+    $("save").disabled = $("undo").disabled = !dirty;
+    for (const m of modes) for (const g of gestures) {
+      const sel = selects[`${m}/${g}`];
+      sel.style.borderColor = (saved[m][g] ?? "") === sel.value ? "" : "var(--accent)";
+    }
+    if (dirty) $("saved").textContent = "unsaved changes";
+  }
+
+  $("undo").onclick = () => show(saved);
+  $("save").onclick = async () => {
+    $("error").textContent = "";
+    try {
+      saved = (await api("/api/mapping", current(), "PUT")).mapping;
+      show(saved);
+      $("saved").textContent = `saved at ${new Date().toLocaleTimeString()}`;
+    } catch (e) {
+      $("error").textContent = e.message;
+    }
+  };
+  show(saved);
+</script>
+</body>
+</html>

@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Train · Glovechestra</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <strong>Glovechestra</strong>
+  <nav></nav>
+  <div class="glove"><select id="device"></select><span id="device-state" class="pill">–</span></div>
+</header>
+<main>
+  <h1>Train the gesture classifiers</h1>
+  <p class="lead">Runs <code>python -m analysis.train</code>: motion-triggered windows, 114 features, a decision
+    tree and a random forest, each tested on every person after training on the others
+    (leave-one-person-out). Exporting the model to C for the glove comes in step 13.</p>
+
+  <div class="card">
+    <label>data <select id="source">
+      <option value="influx">recordings in InfluxDB</option>
+      <option value="synthetic">synthetic (checks the pipeline, numbers mean nothing)</option>
+    </select></label>
+    <button id="run">Train</button>
+    <span id="state" class="pill">–</span>
+    <p class="error" id="error"></p>
+    <pre id="log" class="mono" style="max-height: 12rem; overflow: auto; background: var(--bg); padding: .5rem"></pre>
+  </div>
+
+  <div class="card" id="results" hidden>
+    <strong>Results</strong> <span class="muted" id="results-at"></span>
+    <table id="summary"></table>
+    <p class="muted">Per-person accuracy is the model trained on everyone else and tested on that person.
+      <em>nodes</em> is the model size: every node becomes code on the ESP32.</p>
+    <table id="per-class"></table>
+    <div class="grid" style="margin-top: 1rem">
+      <img id="fig-tree" alt="confusion matrix, tree" style="width: 100%">
+      <img id="fig-forest" alt="confusion matrix, forest" style="width: 100%">
+    </div>
+  </div>
+</main>
+<script type="module">
+  import { api, sleep } from "/static/common.js";
+
+  const $ = (id) => document.getElementById(id);
+  const pct = (x) => `${(100 * x).toFixed(1)}%`;
+  let shownAt = null;
+
+  function render(st) {
+    $("state").textContent = st.state;
+    $("state").className = "pill " + ({ done: "ok", failed: "bad" }[st.state] ?? "");
+    $("run").disabled = st.state === "running";
+    $("log").textContent = st.log.join("\n");
+    $("log").scrollTop = $("log").scrollHeight;
+    if (!st.results || st.results_at === shownAt) return;
+    shownAt = st.results_at;
+    const r = st.results, models = Object.keys(r);
+    const persons = Object.keys(r[models[0]].per_person);
+    $("results").hidden = false;
+    $("results-at").textContent = `from ${new Date(st.results_at * 1000).toLocaleString()}`;
+    $("summary").innerHTML = `<tr><th>model</th><th>accuracy</th><th>macro F1</th><th>nodes</th>
+        ${persons.map(p => `<th>${p}</th>`).join("")}</tr>` +
+      models.map(m => `<tr><td>${m}</td><td>${pct(r[m].accuracy)}</td><td>${pct(r[m].macro_f1)}</td>
+        <td>${r[m].nodes}</td>${persons.map(p => `<td>${pct(r[m].per_person[p])}</td>`).join("")}</tr>`).join("");
+    const labels = Object.keys(r[models[0]].per_class_f1);
+    $("per-class").innerHTML = `<tr><th>F1 per class</th>${labels.map(l => `<th>${l}</th>`).join("")}</tr>` +
+      models.map(m => `<tr><td>${m}</td>${labels.map(l => `<td>${r[m].per_class_f1[l].toFixed(2)}</td>`).join("")}</tr>`).join("");
+    for (const m of ["tree", "forest"]) $(`fig-${m}`).src = `/api/train/figure/${m}?t=${st.results_at}`;
+  }
+
+  async function poll() {
+    let st;
+    do {
+      st = await api("/api/train");
+      render(st);
+      if (st.state === "running") await sleep(1000);
+    } while (st.state === "running");
+  }
+
+  $("run").onclick = async () => {
+    $("error").textContent = "";
+    try {
+      render(await api("/api/train", { source: $("source").value }));
+      await poll();
+    } catch (e) {
+      $("error").textContent = e.message;
+    }
+  };
+  poll();  // a training started earlier (or from another tab) shows up too
+</script>
+</body>
+</html>

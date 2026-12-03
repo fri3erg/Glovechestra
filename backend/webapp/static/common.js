@@ -1,8 +1,19 @@
 // shared by every page: api calls, the device picker in the header, and live glove updates.
 
-export async function api(path, body) {
+// the menu, here once instead of copied into every page
+const MENU = [["/", "Gloves"], ["/calibrate", "Calibrate"], ["/record", "Record"],
+              ["/train", "Train"], ["/map", "Map"], ["/live", "Live"]];
+document.querySelector("header nav").replaceChildren(...MENU.map(([href, text]) => {
+  const a = document.createElement("a");
+  a.href = href;
+  a.textContent = text;
+  if (location.pathname === href) a.className = "here";
+  return a;
+}));
+
+export async function api(path, body, method = "POST") {
   const opts = body === undefined ? {} : {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   };
   const res = await fetch(path, opts);
   const data = await res.json().catch(() => ({}));

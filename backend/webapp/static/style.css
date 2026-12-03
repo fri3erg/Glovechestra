@@ -29,6 +29,7 @@ th { color: var(--muted); font-weight: 500; font-size: .9rem; }
 .pill { padding: .1rem .6rem; border-radius: 99px; font-size: .85rem; background: var(--line); }
 .pill.ok { background: #dff3e6; color: var(--ok); }
 .pill.bad { background: #f8e1df; color: var(--bad); }
+.small { font-size: .8rem; }
 .ok { color: var(--ok); } .bad { color: var(--bad); } .muted { color: var(--muted); }
 .error { color: var(--bad); min-height: 1.5em; }
 code, .mono { font-family: ui-monospace, Consolas, monospace; font-size: .9em; }
