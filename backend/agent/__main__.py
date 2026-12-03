@@ -22,12 +22,13 @@ log = logging.getLogger("agent")
 
 
 def main() -> None:
+    load_dotenv()  # first: MAPPING_FILE sets the default of --mapping
     p = argparse.ArgumentParser(description="turn glove gestures into key presses")
     p.add_argument("--dry-run", action="store_true", help="print the keys instead of pressing them")
-    p.add_argument("--mapping", default=str(LIVE_PATH), help="mapping file (created from the default)")
+    p.add_argument("--mapping", default=os.getenv("MAPPING_FILE") or str(LIVE_PATH),
+                   help="mapping file (created from the default); the web app's map page edits it")
     args = p.parse_args()
 
-    load_dotenv()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 
     sink = None
